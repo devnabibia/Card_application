@@ -59,6 +59,8 @@ jobs:
         run: go vet ./...
       - name: Build API
         run: go build ./cmd/api
+      - name: Build legacy data importer
+        run: go build ./cmd/migrate-legacy
       - name: Build Docker image
         run: docker build -t card-application-go:test .
       - name: Validate Docker Compose configuration
