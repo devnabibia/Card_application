@@ -114,3 +114,33 @@ Amounts are stored as integer minor units, matching the original project's integ
 - The API currently uses a single 24-hour bearer token; there is no refresh-token or password-reset flow.
 - Amounts are integer minor units; the API does not perform currency conversion.
 - The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/` and defaults to a separate `cardapp_go` database. Existing Python records are not automatically migrated. See [MIGRATION.md](MIGRATION.md) for the one-time, read-only-source importer.
+
+## Administrative controls (new)
+
+The controls migration creates role, spending-limit, approval, audit, and risk-alert tables automatically on startup. Existing accounts remain `USER` by default.
+
+Set `ADMIN_EMAIL` to the email address of an already registered account and restart the API to promote that account to `ADMIN`. Keep this value private and configure it through the hosting provider's environment-variable settings. Do not expose an admin bootstrap email in a public deployment configuration.
+
+### Control endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/v1/approvals` | Submit an expense for approval |
+| GET | `/api/v1/approvals` | List the signed-in user's requests |
+| PUT | `/api/v1/admin/users/{id}/role` | Change a user's role (ADMIN only) |
+| PUT | `/api/v1/admin/cards/{id}/limit` | Set a DAILY or MONTHLY card limit (ADMIN only) |
+| GET | `/api/v1/admin/approvals` | Review all requests (ADMIN only) |
+| POST | `/api/v1/admin/approvals/{id}/approve` | Approve and record the requested transaction |
+| POST | `/api/v1/admin/approvals/{id}/reject` | Reject a request |
+| GET | `/api/v1/admin/audit-logs` | Read audit events (ADMIN only) |
+| GET | `/api/v1/admin/risk-alerts` | Read risk alerts (ADMIN only) |
+
+Example card limit:
+
+```json
+{"limit_amount":50000,"period":"DAILY"}
+```
+
+Amounts use the same integer minor-unit convention as transactions. A transaction that would exceed a configured card limit is not recorded immediately; it creates a pending approval request. An administrator can approve it, which records the transaction, or reject it. High-value requests at or above `RISK_ALERT_THRESHOLD` create a HIGH-severity risk alert. The default threshold is 100000 minor units.
+
+The initial risk rules are deliberately simple and explainable; they are not a machine-learning fraud detector. The approval and audit APIs are available now, but the current embedded browser interface has not yet been extended with administration screens. Payment gateway or card-network processing is not enabled: it requires a separately selected provider, merchant account, credentials, and sandbox certification.
