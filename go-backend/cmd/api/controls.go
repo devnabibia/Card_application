@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -92,9 +93,11 @@ func (a *app) adminOnly(next http.Handler) http.Handler {
 }
 
 func (a *app) audit(r *http.Request, action, entity string, entityID int64, details string) {
-	_, _ = a.db.ExecContext(r.Context(),
+	if _, err := a.db.ExecContext(r.Context(),
 		"INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details,ip_address) VALUES(?,?,?,?,?,?)",
-		uid(r), action, entity, entityID, details, r.RemoteAddr)
+		uid(r), action, entity, entityID, details, r.RemoteAddr); err != nil {
+		log.Printf("audit log write failed action=%s entity=%s id=%d: %v", action, entity, entityID, err)
+	}
 }
 
 func (a *app) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -113,9 +116,24 @@ func (a *app) setUserRole(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) { return }
 	in.Role = strings.ToUpper(strings.TrimSpace(in.Role))
 	if in.Role != "ADMIN" && in.Role != "USER" { writeError(w, 400, "role must be ADMIN or USER"); return }
+	if id == uid(r) && in.Role != "ADMIN" {
+		writeError(w, http.StatusConflict, "you cannot remove your own administrator access")
+		return
+	}
 	res, err := a.db.ExecContext(r.Context(), "UPDATE users SET role=? WHERE id=?", in.Role, id)
 	if err != nil { writeError(w, 500, "could not update role"); return }
-	n, _ := res.RowsAffected(); if n == 0 { writeError(w, 404, "user not found"); return }
+	n, rowsErr := res.RowsAffected()
+	if rowsErr != nil { writeError(w, 500, "could not verify role update"); return }
+	if n == 0 {
+		var exists int
+		if err := a.db.QueryRowContext(r.Context(), "SELECT 1 FROM users WHERE id=?", id).Scan(&exists); err == sql.ErrNoRows {
+			writeError(w, 404, "user not found")
+			return
+		} else if err != nil {
+			writeError(w, 500, "could not verify user")
+			return
+		}
+	}
 	a.audit(r, "USER_ROLE_UPDATED", "USER", id, `{"role":"`+in.Role+`"}`)
 	writeJSON(w, 200, map[string]any{"user_id": id, "role": in.Role})
 }
@@ -152,7 +170,18 @@ func (a *app) updateRiskAlert(w http.ResponseWriter, r *http.Request) {
 	if in.Status != "REVIEWED" && in.Status != "DISMISSED" { writeError(w,400,"status must be REVIEWED or DISMISSED"); return }
 	res,err:=a.db.ExecContext(r.Context(),"UPDATE risk_alerts SET status=? WHERE id=?",in.Status,id)
 	if err!=nil { writeError(w,500,"could not update risk alert"); return }
-	n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"risk alert not found"); return }
+	n, rowsErr := res.RowsAffected()
+	if rowsErr != nil { writeError(w,500,"could not verify risk alert update"); return }
+	if n == 0 {
+		var exists int
+		if err := a.db.QueryRowContext(r.Context(), "SELECT 1 FROM risk_alerts WHERE id=?", id).Scan(&exists); err == sql.ErrNoRows {
+			writeError(w,404,"risk alert not found")
+			return
+		} else if err != nil {
+			writeError(w,500,"could not verify risk alert")
+			return
+		}
+	}
 	a.audit(r,"RISK_ALERT_"+in.Status,"RISK_ALERT",id,`{"status":"`+in.Status+`"}`)
 	writeJSON(w,200,map[string]any{"alert_id":id,"status":in.Status})
 }
