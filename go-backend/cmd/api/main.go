@@ -77,7 +77,8 @@ func main() {
 	db.SetMaxOpenConns(20); db.SetMaxIdleConns(5); db.SetConnMaxLifetime(5*time.Minute)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second); defer cancel()
 	if err = db.PingContext(ctx); err != nil { log.Fatalf("database connection: %v", err) }
-	if err = migrate(ctx, db); err != nil { log.Fatalf("database migration: %v", err) }\n\tif err = migrateControls(ctx, db); err != nil { log.Fatalf("controls migration: %v", err) }
+	if err = migrate(ctx, db); err != nil { log.Fatalf("database migration: %v", err) }
+	if err = migrateControls(ctx, db); err != nil { log.Fatalf("controls migration: %v", err) }
 
 	cache := redis.NewClient(&redis.Options{Addr:env("REDIS_ADDRESS","127.0.0.1:6379"), Password:os.Getenv("REDIS_PASSWORD")})
 	if err := cache.Ping(ctx).Err(); err != nil { log.Printf("Redis unavailable; continuing without cache: %v", err); cache = nil }
@@ -99,7 +100,16 @@ func main() {
 	mux.Handle("POST /api/v1/cards/{id}/deactivate", a.auth(http.HandlerFunc(a.deactivateCard)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
-	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))\n\tmux.Handle("POST /api/v1/approvals", a.auth(http.HandlerFunc(a.requestApproval)))\n\tmux.Handle("GET /api/v1/approvals", a.auth(http.HandlerFunc(a.listMyApprovals)))\n\tmux.Handle("PUT /api/v1/admin/users/{id}/role", a.adminOnly(http.HandlerFunc(a.setUserRole)))\n\tmux.Handle("PUT /api/v1/admin/cards/{id}/limit", a.adminOnly(http.HandlerFunc(a.setCardLimit)))\n\tmux.Handle("GET /api/v1/admin/approvals", a.adminOnly(http.HandlerFunc(a.listApprovals)))\n\tmux.Handle("POST /api/v1/admin/approvals/{id}/approve", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"APPROVED") })))\n\tmux.Handle("POST /api/v1/admin/approvals/{id}/reject", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"REJECTED") })))\n\tmux.Handle("GET /api/v1/admin/audit-logs", a.adminOnly(http.HandlerFunc(a.listAuditLogs)))\n\tmux.Handle("GET /api/v1/admin/risk-alerts", a.adminOnly(http.HandlerFunc(a.listRiskAlerts)))
+	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
+	mux.Handle("POST /api/v1/approvals", a.auth(http.HandlerFunc(a.requestApproval)))
+	mux.Handle("GET /api/v1/approvals", a.auth(http.HandlerFunc(a.listMyApprovals)))
+	mux.Handle("PUT /api/v1/admin/users/{id}/role", a.adminOnly(http.HandlerFunc(a.setUserRole)))
+	mux.Handle("PUT /api/v1/admin/cards/{id}/limit", a.adminOnly(http.HandlerFunc(a.setCardLimit)))
+	mux.Handle("GET /api/v1/admin/approvals", a.adminOnly(http.HandlerFunc(a.listApprovals)))
+	mux.Handle("POST /api/v1/admin/approvals/{id}/approve", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"APPROVED") })))
+	mux.Handle("POST /api/v1/admin/approvals/{id}/reject", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"REJECTED") })))
+	mux.Handle("GET /api/v1/admin/audit-logs", a.adminOnly(http.HandlerFunc(a.listAuditLogs)))
+	mux.Handle("GET /api/v1/admin/risk-alerts", a.adminOnly(http.HandlerFunc(a.listRiskAlerts)))
 
 	webFS, err := fs.Sub(webFiles, "web")
 	if err != nil { log.Fatalf("load web interface: %v", err) }
