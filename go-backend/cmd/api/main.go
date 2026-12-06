@@ -64,7 +64,7 @@ type transaction struct {
 func main() {
 	dsn := env("DATABASE_DSN", "")
 	if dsn == "" {
-		cfg := mysql.Config{User:env("DATABASE_USERNAME","user"), Passwd:env("DATABASE_PASSWORD","password"), Net:"tcp", Addr:env("DATABASE_ADDRESS","127.0.0.1:3306"), DBName:env("DATABASE_NAME","cardapp"), ParseTime:true, Loc:time.UTC, Collation:"utf8mb4_unicode_ci"}
+		cfg := mysql.Config{User:env("DATABASE_USERNAME","user"), Passwd:env("DATABASE_PASSWORD","password"), Net:"tcp", Addr:env("DATABASE_ADDRESS","127.0.0.1:3306"), DBName:env("DATABASE_NAME","cardapp_go"), ParseTime:true, Loc:time.UTC, Collation:"utf8mb4_unicode_ci"}
 		dsn = cfg.FormatDSN()
 	}
 	db, err := sql.Open("mysql", dsn)
