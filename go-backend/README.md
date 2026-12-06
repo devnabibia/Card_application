@@ -20,14 +20,28 @@ go run ./cmd/api
 
 The API listens on port 8080 and automatically creates its tables on startup.
 
-## Docker
+## Docker Compose (recommended local setup)
 From this directory:
+
+```sh
+cp .env.example .env
+```
+
+Edit `.env` and set a unique secret (at least 32 characters), then start the full stack:
+
+```sh
+docker compose up --build
+```
+
+The API is available at `http://localhost:8080`; MySQL data is persisted in the `card_mysql_data` volume. Stop the stack with `docker compose down`. To remove the local database volume as well, use `docker compose down -v` (this permanently deletes local data).
+
+For a standalone image build:
 
 ```sh
 docker build -t card-application-go .
 ```
 
-Run with MySQL and (optionally) Redis using your preferred Compose/orchestration configuration. Set `DATABASE_ADDRESS` to the MySQL host and port reachable from the API container.
+When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port reachable from the API process. `DATABASE_DSN` can be used instead of the individual `DATABASE_*` settings. Redis is optional; if it is unavailable at startup, the API runs without caching.
 
 ## API
 All endpoints are under `/api/v1`. Send JSON and use `Authorization: Bearer <token>` for protected routes.
@@ -71,5 +85,9 @@ Amounts are stored as integer minor units, matching the original project's integ
 - JWTs use HS256 and expire after 24 hours.
 - Card and transaction queries are scoped to the authenticated user.
 - Request bodies are size-limited and reject unknown fields.
-- Configure a restrictive `CORS_ORIGIN` before production use.
+- Configure a restrictive `CORS_ORIGIN` before production use; do not leave the wildcard default for a public browser client.
+- Use a strong, unique `JWT_SECRET` and keep database credentials out of source control.
+- Put the API behind HTTPS and a reverse proxy/load balancer for public production use.
+- The API currently uses a single 24-hour bearer token; there is no refresh-token or password-reset flow.
+- Amounts are integer minor units; the API does not perform currency conversion.
 - The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/`.
