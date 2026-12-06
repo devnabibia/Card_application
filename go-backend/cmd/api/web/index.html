@@ -44,6 +44,7 @@
         <a class="nav-link active" href="#overview"><span>▦</span> Overview</a>
         <a class="nav-link" href="#cards"><span>▤</span> My cards</a>
         <a class="nav-link" href="#transactions"><span>↗</span> Transactions</a>
+        <a class="nav-link" id="admin-nav" href="#admin" hidden><span>⚙</span> Administration</a>
         <div class="sidebar-bottom">
           <div class="profile-dot" id="avatar">U</div>
           <div class="profile-copy"><strong id="profile-email">Account</strong><small>Personal account</small></div>
@@ -88,6 +89,21 @@
           </form>
           <div class="table-toolbar"><span class="muted">Latest activity</span><input id="transaction-search" type="search" placeholder="Search descriptions…" aria-label="Search transactions"></div>
           <div class="table-wrap"><table><thead><tr><th>Description</th><th>Card</th><th>Date</th><th class="amount-cell">Amount</th></tr></thead><tbody id="transactions-list"><tr><td colspan="4" class="empty-state">Loading transactions…</td></tr></tbody></table></div>
+        </section>
+        <section id="admin" class="section" hidden>
+          <div class="section-heading"><div><h2>Administration</h2><p class="muted">Manage access, approvals, card limits and risk reviews.</p></div><button id="admin-refresh" class="secondary">↻ Refresh admin</button></div>
+          <div class="admin-grid">
+            <article class="admin-panel"><h3>User access</h3><p class="muted">Promote trusted accounts to administrator.</p><div class="table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Change role</th></tr></thead><tbody id="admin-users"><tr><td colspan="3" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel"><h3>Set card spending limit</h3><p class="muted">Amounts use the same integer units as transactions.</p><form id="admin-limit-form" class="admin-form">
+              <label>Card ID<input id="limit-card-id" type="number" min="1" required placeholder="Card ID"></label>
+              <label>Limit amount<input id="limit-amount" type="number" min="1" step="1" required placeholder="e.g. 50000"></label>
+              <label>Period<select id="limit-period"><option value="DAILY">Daily</option><option value="MONTHLY">Monthly</option></select></label>
+              <button class="primary" type="submit">Save limit</button>
+            </form></article>
+            <article class="admin-panel"><h3>Approval requests</h3><p class="muted">Review requests that exceed configured limits.</p><div class="table-wrap"><table><thead><tr><th>Request</th><th>Amount</th><th>Status</th><th>Decision</th></tr></thead><tbody id="admin-approvals"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel"><h3>Risk alerts</h3><p class="muted">Review high-value requests and other flagged activity.</p><div class="table-wrap"><table><thead><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Action</th></tr></thead><tbody id="admin-risks"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel wide"><h3>Audit trail</h3><p class="muted">Recent administrative and account activity.</p><div class="table-wrap"><table><thead><tr><th>Action</th><th>Entity</th><th>Actor</th><th>IP address</th><th>Date</th></tr></thead><tbody id="admin-audit"><tr><td colspan="5" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+          </div>
         </section>
         <footer class="footer">Cardspace <span>•</span> Keep your financial activity organised.</footer>
       </div>
