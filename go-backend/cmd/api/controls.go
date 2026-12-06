@@ -168,7 +168,7 @@ func (a *app) reviewApproval(w http.ResponseWriter, r *http.Request, decision st
 	var userID,cardID,amount int64;var description,status string
 	err=tx.QueryRowContext(r.Context(),"SELECT user_id,card_id,amount,description,status FROM approval_requests WHERE id=? FOR UPDATE",id).Scan(&userID,&cardID,&amount,&description,&status)
 	if err!=nil{writeError(w,404,"approval request not found");return};if status!="PENDING"{writeError(w,409,"approval request has already been reviewed");return}
-	if decision=="APPROVE" {
+	if decision=="APPROVED" {
 		var cardStatus string
 		if err=tx.QueryRowContext(r.Context(),"SELECT status FROM cards WHERE id=? AND user_id=?",cardID,userID).Scan(&cardStatus);err!=nil||cardStatus!="ACTIVE"{writeError(w,409,"card is no longer active");return}
 		if _,err=tx.ExecContext(r.Context(),"INSERT INTO transactions(card_id,amount,description) VALUES(?,?,?)",cardID,amount,description);err!=nil{writeError(w,500,"could not record approved transaction");return}
