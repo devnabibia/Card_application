@@ -18,7 +18,7 @@ go mod tidy
 go run ./cmd/api
 ```
 
-The API listens on port 8080 and automatically creates its tables on startup.
+The API and embedded Cardspace web interface are served from the same origin at `http://localhost:8080`. The API listens on port 8080 and automatically creates its tables on startup. Open the root URL to register or sign in; no separate frontend deployment is required.
 
 ## Tests
 Run the unit tests with:
@@ -33,7 +33,7 @@ The MySQL lifecycle integration test runs when `TEST_DATABASE_DSN` is set. It cr
 TEST_DATABASE_DSN='user:password@tcp(127.0.0.1:3306)/cardapp_go?parseTime=true&loc=UTC' go test -v ./...
 ```
 
-GitHub Actions starts a disposable MySQL service and runs both normal and race-enabled integration tests, static analysis, a Go build, Docker image build, and Compose validation.
+GitHub Actions starts a disposable MySQL service and runs both normal and race-enabled integration tests, static analysis, builds both Go commands, builds the Docker image, and validates Compose.
 
 ## Docker Compose (recommended local setup)
 From this directory:
@@ -57,6 +57,14 @@ docker build -t card-application-go .
 ```
 
 When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port reachable from the API process. `DATABASE_DSN` can be used instead of the individual `DATABASE_*` settings. Redis is optional; if it is unavailable at startup, the API runs without caching.
+
+## Web interface
+
+The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description search, and the transaction summary. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
+
+## Migrating existing data
+
+Read [MIGRATION.md](MIGRATION.md) before importing your existing Python/MySQL records. The importer requires a separate empty target database and refuses to overwrite target rows.
 
 ## API
 All endpoints are under `/api/v1`. Send JSON and use `Authorization: Bearer <token>` for protected routes.
@@ -105,4 +113,4 @@ Amounts are stored as integer minor units, matching the original project's integ
 - Put the API behind HTTPS and a reverse proxy/load balancer for public production use.
 - The API currently uses a single 24-hour bearer token; there is no refresh-token or password-reset flow.
 - Amounts are integer minor units; the API does not perform currency conversion.
-- The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/` and defaults to a separate `cardapp_go` database. Existing Python records are not automatically migrated.
+- The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/` and defaults to a separate `cardapp_go` database. Existing Python records are not automatically migrated. See [MIGRATION.md](MIGRATION.md) for the one-time, read-only-source importer.
