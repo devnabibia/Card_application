@@ -104,6 +104,7 @@ func main() {
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
 	mux.Handle("POST /api/v1/approvals", a.auth(http.HandlerFunc(a.requestApproval)))
 	mux.Handle("GET /api/v1/approvals", a.auth(http.HandlerFunc(a.listMyApprovals)))
+	mux.Handle("GET /api/v1/admin/users", a.adminOnly(http.HandlerFunc(a.listUsers)))
 	mux.Handle("PUT /api/v1/admin/users/{id}/role", a.adminOnly(http.HandlerFunc(a.setUserRole)))
 	mux.Handle("PUT /api/v1/admin/cards/{id}/limit", a.adminOnly(http.HandlerFunc(a.setCardLimit)))
 	mux.Handle("GET /api/v1/admin/approvals", a.adminOnly(http.HandlerFunc(a.listApprovals)))
