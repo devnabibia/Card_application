@@ -125,6 +125,7 @@ Set `ADMIN_EMAIL` to the email address of an already registered account and rest
 
 | Method | Endpoint | Purpose |
 |---|---|---|
+| GET | `/api/v1/cards/{id}/limit` | Read the signed-in user's card limit |
 | POST | `/api/v1/approvals` | Submit an expense for approval |
 | GET | `/api/v1/approvals` | List the signed-in user's requests |
 | GET | `/api/v1/admin/users` | List users and roles (ADMIN only) |
@@ -135,6 +136,7 @@ Set `ADMIN_EMAIL` to the email address of an already registered account and rest
 | POST | `/api/v1/admin/approvals/{id}/reject` | Reject a request |
 | GET | `/api/v1/admin/audit-logs` | Read audit events (ADMIN only) |
 | GET | `/api/v1/admin/risk-alerts` | Read risk alerts (ADMIN only) |
+| PUT | `/api/v1/admin/risk-alerts/{id}` | Mark an alert REVIEWED or DISMISSED (ADMIN only) |
 
 Example card limit:
 
