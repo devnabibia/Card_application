@@ -188,7 +188,7 @@ func (a *app) deleteCard(w http.ResponseWriter,r *http.Request) {
 	id,ok:=pathID(w,r); if !ok{return}; res,err:=a.db.ExecContext(r.Context(),"DELETE FROM cards WHERE id=? AND user_id=? AND label<>'SYSTEM CARD'",id,uid(r)); if err!=nil { writeError(w,500,"could not delete card"); return }; n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"card not found or system card cannot be deleted"); return }; writeJSON(w,200,map[string]string{"message":"card deleted successfully"})
 }
 func (a *app) setCardStatus(w http.ResponseWriter,r *http.Request,status string) {
-	id,ok:=pathID(w,r); if !ok{return}; res,err:=a.db.ExecContext(r.Context(),"UPDATE cards SET status=? WHERE id=? AND user_id=?",status,id,uid(r)); if err!=nil { writeError(w,500,"could not update card status"); return }; n,_:=res.RowsAffected(); if n==0 { c,e:=a.cardByID(r,id,uid(r)); if e!=nil { writeError(w,404,"card not found"); return }; writeJSON(w,200,c); return }; c,err:=a.cardByID(r,id,uid(r)); if err!=nil { writeError(w,500,"could not read card"); return }; writeJSON(w,200,c)
+	id,ok:=pathID(w,r); if !ok{return}; res,err:=a.db.ExecContext(r.Context(),"UPDATE cards SET status=? WHERE id=? AND user_id=?",status,id,uid(r)); if err!=nil { writeError(w,500,"could not update card status"); return }; n,_:=res.RowsAffected(); if n==0 { c,e:=a.cardByID(r,id,uid(r)); if e!=nil { writeError(w,404,"card not found"); return }; writeJSON(w,200,c); return }; if a.cache!=nil { _=a.cache.Del(r.Context(),fmt.Sprintf("summary:%d",uid(r))).Err() }; c,err:=a.cardByID(r,id,uid(r)); if err!=nil { writeError(w,500,"could not read card"); return }; writeJSON(w,200,c)
 }
 func (a *app) activateCard(w http.ResponseWriter,r *http.Request){a.setCardStatus(w,r,"ACTIVE")}
 func (a *app) deactivateCard(w http.ResponseWriter,r *http.Request){a.setCardStatus(w,r,"PASSIVE")}
@@ -201,7 +201,7 @@ func (a *app) createTransaction(w http.ResponseWriter,r *http.Request) {
 	var status string; err:=a.db.QueryRowContext(r.Context(),"SELECT status FROM cards WHERE id=? AND user_id=?",in.CardID,uid(r)).Scan(&status)
 	if err!=nil { writeError(w,404,"card not found"); return }; if status!="ACTIVE" { writeError(w,409,"card is not active"); return }
 	res,err:=a.db.ExecContext(r.Context(),"INSERT INTO transactions(card_id,amount,description) VALUES(?,?,?)",in.CardID,in.Amount,in.Description); if err!=nil { writeError(w,500,"could not create transaction"); return }; id,_:=res.LastInsertId()
-	var t transaction; err=a.db.QueryRowContext(r.Context(),"SELECT id,card_id,amount,description,created_at FROM transactions WHERE id=?",id).Scan(&t.ID,&t.CardID,&t.Amount,&t.Description,&t.CreatedAt); if err!=nil { writeError(w,500,"could not read transaction"); return }; writeJSON(w,201,t)
+	if a.cache!=nil { _=a.cache.Del(r.Context(),fmt.Sprintf("summary:%d",uid(r))).Err() }; var t transaction; err=a.db.QueryRowContext(r.Context(),"SELECT id,card_id,amount,description,created_at FROM transactions WHERE id=?",id).Scan(&t.ID,&t.CardID,&t.Amount,&t.Description,&t.CreatedAt); if err!=nil { writeError(w,500,"could not read transaction"); return }; writeJSON(w,201,t)
 }
 func (a *app) listTransactions(w http.ResponseWriter,r *http.Request) {
 	q:="SELECT t.id,t.card_id,t.amount,t.description,t.created_at FROM transactions t JOIN cards c ON c.id=t.card_id WHERE c.user_id=?"; args:=[]any{uid(r)}
@@ -213,7 +213,7 @@ func (a *app) listTransactions(w http.ResponseWriter,r *http.Request) {
 func (a *app) transactionSummary(w http.ResponseWriter,r *http.Request) {
 	var result struct{ActiveCardCount int64 `json:"active_card_count"`; ActiveCardTotalSpending int64 `json:"active_card_total_spending"`; PassiveCardCount int64 `json:"passive_card_count"`; PassiveCardTotalSpending int64 `json:"passive_card_total_spending"`}
 	err:=a.db.QueryRowContext(r.Context(),`SELECT SUM(c.status='ACTIVE'),COALESCE(SUM(IF(c.status='ACTIVE',t.total,0)),0),SUM(c.status='PASSIVE'),COALESCE(SUM(IF(c.status='PASSIVE',t.total,0)),0) FROM cards c LEFT JOIN (SELECT card_id,SUM(amount) total FROM transactions GROUP BY card_id) t ON t.card_id=c.id WHERE c.user_id=?`,uid(r)).Scan(&result.ActiveCardCount,&result.ActiveCardTotalSpending,&result.PassiveCardCount,&result.PassiveCardTotalSpending)
-	if err!=nil {writeError(w,500,"could not calculate transaction summary");return}; writeJSON(w,200,result)
+	if err!=nil {writeError(w,500,"could not calculate transaction summary");return}; if a.cache!=nil { if data,e:=json.Marshal(result); e==nil { _=a.cache.Set(r.Context(),cacheKey,data,30*time.Second).Err() } }; writeJSON(w,200,result)
 }
 
 func decode(w http.ResponseWriter,r *http.Request,dst any) bool { r.Body=http.MaxBytesReader(w,r.Body,1<<20); dec:=json.NewDecoder(r.Body); dec.DisallowUnknownFields(); if err:=dec.Decode(dst); err!=nil {writeError(w,400,"invalid request body: "+err.Error());return false}; return true }
