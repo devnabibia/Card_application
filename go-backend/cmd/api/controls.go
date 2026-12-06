@@ -10,7 +10,6 @@ import (
 
 func migrateControls(ctx context.Context, db *sql.DB) error {
 	statements := []string{
-		`ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'USER'`,
 		`CREATE TABLE IF NOT EXISTS card_limits (
 			card_id BIGINT PRIMARY KEY,
 			limit_amount BIGINT NOT NULL,
@@ -69,6 +68,9 @@ func migrateControls(ctx context.Context, db *sql.DB) error {
 	for _, statement := range statements {
 		if _, err := db.ExecContext(ctx, statement); err != nil { return fmt.Errorf("controls migration: %w", err) }
 	}
+	var roleColumnCount int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='role'").Scan(&roleColumnCount); err != nil { return fmt.Errorf("check user role column: %w", err) }
+	if roleColumnCount == 0 { if _, err := db.ExecContext(ctx, "ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'USER'"); err != nil { return fmt.Errorf("add user role column: %w", err) } }
 	if adminEmail := strings.ToLower(strings.TrimSpace(env("ADMIN_EMAIL", ""))); adminEmail != "" {
 		if _, err := db.ExecContext(ctx, "UPDATE users SET role='ADMIN' WHERE email=?", adminEmail); err != nil { return fmt.Errorf("bootstrap admin: %w", err) }
 	}
