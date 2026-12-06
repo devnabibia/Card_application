@@ -134,6 +134,28 @@ func (a *app) setCardLimit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"card_id": id, "limit_amount": in.Amount, "period": in.Period})
 }
 
+func (a *app) getCardLimit(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w,r); if !ok { return }
+	var owner int64
+	if err := a.db.QueryRowContext(r.Context(),"SELECT user_id FROM cards WHERE id=?",id).Scan(&owner); err != nil || owner != uid(r) { writeError(w,404,"card not found"); return }
+	var amount int64; var period string
+	if err := a.db.QueryRowContext(r.Context(),"SELECT limit_amount,period FROM card_limits WHERE card_id=?",id).Scan(&amount,&period); err == sql.ErrNoRows { writeJSON(w,200,map[string]any{"card_id":id,"limit_amount":nil,"period":nil}); return } else if err != nil { writeError(w,500,"could not read card limit"); return }
+	writeJSON(w,200,map[string]any{"card_id":id,"limit_amount":amount,"period":period})
+}
+
+func (a *app) updateRiskAlert(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w,r); if !ok { return }
+	var in struct { Status string `json:"status"` }
+	if !decode(w,r,&in) { return }
+	in.Status = strings.ToUpper(strings.TrimSpace(in.Status))
+	if in.Status != "REVIEWED" && in.Status != "DISMISSED" { writeError(w,400,"status must be REVIEWED or DISMISSED"); return }
+	res,err:=a.db.ExecContext(r.Context(),"UPDATE risk_alerts SET status=? WHERE id=?",in.Status,id)
+	if err!=nil { writeError(w,500,"could not update risk alert"); return }
+	n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"risk alert not found"); return }
+	a.audit(r,"RISK_ALERT_"+in.Status,"RISK_ALERT",id,`{"status":"`+in.Status+`"}`)
+	writeJSON(w,200,map[string]any{"alert_id":id,"status":in.Status})
+}
+
 func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	var in struct { CardID int64 `json:"card_id"`; Amount int64 `json:"amount"`; Description string `json:"description"` }
 	if !decode(w, r, &in) { return }
