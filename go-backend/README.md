@@ -8,7 +8,7 @@ A Go implementation of the Card Transaction System. It provides user registratio
 - Redis 7+ (optional)
 
 ## Run locally
-1. Create a MySQL database named `cardapp`.
+1. Create a MySQL database named `cardapp_go`.
 2. Copy `.env.example` to `.env` and export the values in your shell. The application reads environment variables; it does not load the file itself.
 3. Set `JWT_SECRET` to a random value of at least 32 characters.
 4. Run:
@@ -90,4 +90,4 @@ Amounts are stored as integer minor units, matching the original project's integ
 - Put the API behind HTTPS and a reverse proxy/load balancer for public production use.
 - The API currently uses a single 24-hour bearer token; there is no refresh-token or password-reset flow.
 - Amounts are integer minor units; the API does not perform currency conversion.
-- The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/`.
+- The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/` and defaults to a separate `cardapp_go` database. Existing Python records are not automatically migrated.
