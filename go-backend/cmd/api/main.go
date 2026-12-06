@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/mail"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -18,6 +20,10 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 )
+
+const summaryCacheTTL = 30 * time.Second
+
+func summaryCacheKey(userID int64) string { return fmt.Sprintf("summary:%d", userID) }
 
 type app struct {
 	db *sql.DB
@@ -115,7 +121,8 @@ func (a *app) health(w http.ResponseWriter,r *http.Request) {
 func (a *app) register(w http.ResponseWriter,r *http.Request) {
 	var in struct{ Email string `json:"email"`; Password string `json:"password"` }
 	if !decode(w,r,&in) { return }; in.Email=strings.ToLower(strings.TrimSpace(in.Email))
-	if !strings.Contains(in.Email,"@") || len(in.Email)>190 || len(in.Password)<8 || len(in.Password)>72 { writeError(w,400,"valid email and password of 8–72 characters are required"); return }
+	parsedEmail, emailErr := mail.ParseAddress(in.Email)
+	if emailErr != nil || parsedEmail.Address != in.Email || len(in.Email)>190 || len(in.Password)<8 || len(in.Password)>72 { writeError(w,400,"valid email and password of 8–72 characters are required"); return }
 	hash,err:=bcrypt.GenerateFromPassword([]byte(in.Password),bcrypt.DefaultCost); if err!=nil { writeError(w,500,"could not secure password"); return }
 	tx,err:=a.db.BeginTx(r.Context(),nil); if err!=nil { writeError(w,500,"could not create account"); return }; defer tx.Rollback()
 	res,err:=tx.ExecContext(r.Context(),"INSERT INTO users(email,password_hash) VALUES(?,?)",in.Email,string(hash))
@@ -174,6 +181,7 @@ func (a *app) createCard(w http.ResponseWriter,r *http.Request) {
 	if in.Label=="" || len(in.Label)>100 || in.Number=="" || len(in.Number)>32 { writeError(w,400,"label and card_no are required"); return }
 	res,err:=a.db.ExecContext(r.Context(),"INSERT INTO cards(label,card_no,status,user_id) VALUES(?,?,'PASSIVE',?)",in.Label,in.Number,uid(r))
 	if err!=nil { writeError(w,409,"card could not be created; card number may already exist"); return }; id,_:=res.LastInsertId()
+	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(uid(r))).Err() }
 	c,err:=a.cardByID(r,id,uid(r)); if err!=nil { writeError(w,500,"could not read created card"); return }; writeJSON(w,201,c)
 }
 func (a *app) getCard(w http.ResponseWriter,r *http.Request) { id,ok:=pathID(w,r); if !ok{return}; c,err:=a.cardByID(r,id,uid(r)); if err!=nil { writeError(w,404,"card not found"); return }; writeJSON(w,200,c) }
@@ -181,11 +189,12 @@ func (a *app) updateCard(w http.ResponseWriter,r *http.Request) {
 	id,ok:=pathID(w,r); if !ok{return}; var in struct{Label string `json:"label"`; Number string `json:"card_no"`; Status string `json:"status"`}
 	if !decode(w,r,&in){return}; in.Label=strings.TrimSpace(in.Label); in.Number=strings.TrimSpace(in.Number); in.Status=strings.ToUpper(strings.TrimSpace(in.Status))
 	if in.Label=="" || len(in.Label)>100 || in.Number=="" || len(in.Number)>32 || (in.Status!="ACTIVE" && in.Status!="PASSIVE") { writeError(w,400,"valid label, card_no and status (ACTIVE or PASSIVE) are required"); return }
-	res,err:=a.db.ExecContext(r.Context(),"UPDATE cards SET label=?,card_no=?,status=? WHERE id=? AND user_id=?",in.Label,in.Number,in.Status,id,uid(r)); if err!=nil { writeError(w,409,"card update failed; card number may already exist"); return }; n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"card not found"); return }
+	res,err:=a.db.ExecContext(r.Context(),"UPDATE cards SET label=?,card_no=?,status=? WHERE id=? AND user_id=? AND label<>'SYSTEM CARD'",in.Label,in.Number,in.Status,id,uid(r)); if err!=nil { writeError(w,409,"card update failed; card number may already exist"); return }; n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"card not found or system card cannot be edited"); return }
+	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(uid(r))).Err() }
 	c,err:=a.cardByID(r,id,uid(r)); if err!=nil { writeError(w,500,"could not read updated card"); return }; writeJSON(w,200,c)
 }
 func (a *app) deleteCard(w http.ResponseWriter,r *http.Request) {
-	id,ok:=pathID(w,r); if !ok{return}; res,err:=a.db.ExecContext(r.Context(),"DELETE FROM cards WHERE id=? AND user_id=? AND label<>'SYSTEM CARD'",id,uid(r)); if err!=nil { writeError(w,500,"could not delete card"); return }; n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"card not found or system card cannot be deleted"); return }; writeJSON(w,200,map[string]string{"message":"card deleted successfully"})
+	id,ok:=pathID(w,r); if !ok{return}; res,err:=a.db.ExecContext(r.Context(),"DELETE FROM cards WHERE id=? AND user_id=? AND label<>'SYSTEM CARD'",id,uid(r)); if err!=nil { writeError(w,500,"could not delete card"); return }; n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"card not found or system card cannot be deleted"); return }; if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(uid(r))).Err() }; writeJSON(w,200,map[string]string{"message":"card deleted successfully"})
 }
 func (a *app) setCardStatus(w http.ResponseWriter,r *http.Request,status string) {
 	id,ok:=pathID(w,r); if !ok{return}; res,err:=a.db.ExecContext(r.Context(),"UPDATE cards SET status=? WHERE id=? AND user_id=?",status,id,uid(r)); if err!=nil { writeError(w,500,"could not update card status"); return }; n,_:=res.RowsAffected(); if n==0 { c,e:=a.cardByID(r,id,uid(r)); if e!=nil { writeError(w,404,"card not found"); return }; writeJSON(w,200,c); return }; if a.cache!=nil { _=a.cache.Del(r.Context(),fmt.Sprintf("summary:%d",uid(r))).Err() }; c,err:=a.cardByID(r,id,uid(r)); if err!=nil { writeError(w,500,"could not read card"); return }; writeJSON(w,200,c)
@@ -211,12 +220,14 @@ func (a *app) listTransactions(w http.ResponseWriter,r *http.Request) {
 	out:=[]transaction{}; for rows.Next(){var t transaction; if err:=rows.Scan(&t.ID,&t.CardID,&t.Amount,&t.Description,&t.CreatedAt); err!=nil {writeError(w,500,"could not read transactions");return};out=append(out,t)}; writeJSON(w,200,out)
 }
 func (a *app) transactionSummary(w http.ResponseWriter,r *http.Request) {
+	cacheKey:=summaryCacheKey(uid(r))
+	if a.cache!=nil { if data,err:=a.cache.Get(r.Context(),cacheKey).Bytes(); err==nil { var cached map[string]int64; if json.Unmarshal(data,&cached)==nil { writeJSON(w,200,cached); return } } }
 	var result struct{ActiveCardCount int64 `json:"active_card_count"`; ActiveCardTotalSpending int64 `json:"active_card_total_spending"`; PassiveCardCount int64 `json:"passive_card_count"`; PassiveCardTotalSpending int64 `json:"passive_card_total_spending"`}
-	err:=a.db.QueryRowContext(r.Context(),`SELECT SUM(c.status='ACTIVE'),COALESCE(SUM(IF(c.status='ACTIVE',t.total,0)),0),SUM(c.status='PASSIVE'),COALESCE(SUM(IF(c.status='PASSIVE',t.total,0)),0) FROM cards c LEFT JOIN (SELECT card_id,SUM(amount) total FROM transactions GROUP BY card_id) t ON t.card_id=c.id WHERE c.user_id=?`,uid(r)).Scan(&result.ActiveCardCount,&result.ActiveCardTotalSpending,&result.PassiveCardCount,&result.PassiveCardTotalSpending)
-	if err!=nil {writeError(w,500,"could not calculate transaction summary");return}; if a.cache!=nil { if data,e:=json.Marshal(result); e==nil { _=a.cache.Set(r.Context(),cacheKey,data,30*time.Second).Err() } }; writeJSON(w,200,result)
+	err:=a.db.QueryRowContext(r.Context(),`SELECT COALESCE(SUM(c.status='ACTIVE'),0),COALESCE(SUM(IF(c.status='ACTIVE',t.total,0)),0),COALESCE(SUM(c.status='PASSIVE'),0),COALESCE(SUM(IF(c.status='PASSIVE',t.total,0)),0) FROM cards c LEFT JOIN (SELECT card_id,SUM(amount) total FROM transactions GROUP BY card_id) t ON t.card_id=c.id WHERE c.user_id=?`,uid(r)).Scan(&result.ActiveCardCount,&result.ActiveCardTotalSpending,&result.PassiveCardCount,&result.PassiveCardTotalSpending)
+	if err!=nil {writeError(w,500,"could not calculate transaction summary");return}; if a.cache!=nil { if data,e:=json.Marshal(result); e==nil { _=a.cache.Set(r.Context(),cacheKey,data,summaryCacheTTL).Err() } }; writeJSON(w,200,result)
 }
 
-func decode(w http.ResponseWriter,r *http.Request,dst any) bool { r.Body=http.MaxBytesReader(w,r.Body,1<<20); dec:=json.NewDecoder(r.Body); dec.DisallowUnknownFields(); if err:=dec.Decode(dst); err!=nil {writeError(w,400,"invalid request body: "+err.Error());return false}; return true }
+func decode(w http.ResponseWriter,r *http.Request,dst any) bool { r.Body=http.MaxBytesReader(w,r.Body,1<<20); dec:=json.NewDecoder(r.Body); dec.DisallowUnknownFields(); if err:=dec.Decode(dst); err!=nil {writeError(w,400,"invalid request body: "+err.Error());return false}; var extra any; if err:=dec.Decode(&extra); err!=io.EOF { writeError(w,400,"request body must contain exactly one JSON object"); return false }; return true }
 func pathID(w http.ResponseWriter,r *http.Request)(int64,bool){id,err:=strconv.ParseInt(r.PathValue("id"),10,64);if err!=nil||id<1{writeError(w,400,"invalid id");return 0,false};return id,true}
 func writeJSON(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v)}
 func writeError(w http.ResponseWriter,status int,msg string){writeJSON(w,status,map[string]string{"error":msg})}
