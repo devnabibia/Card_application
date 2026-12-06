@@ -16,11 +16,11 @@ func migrateControls(ctx context.Context, db *sql.DB) error {
 			card_id BIGINT PRIMARY KEY,
 			limit_amount BIGINT NOT NULL,
 			period ENUM('DAILY','MONTHLY') NOT NULL DEFAULT 'DAILY',
-			created_by BIGINT NOT NULL,
+			created_by BIGINT NULL,
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 			CONSTRAINT fk_card_limits_card FOREIGN KEY(card_id) REFERENCES cards(id) ON DELETE CASCADE,
-			CONSTRAINT fk_card_limits_user FOREIGN KEY(created_by) REFERENCES users(id)
+			CONSTRAINT fk_card_limits_user FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS approval_requests (
 			id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -35,7 +35,7 @@ func migrateControls(ctx context.Context, db *sql.DB) error {
 			reviewed_at TIMESTAMP NULL,
 			CONSTRAINT fk_approval_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
 			CONSTRAINT fk_approval_card FOREIGN KEY(card_id) REFERENCES cards(id) ON DELETE CASCADE,
-			CONSTRAINT fk_approval_reviewer FOREIGN KEY(reviewed_by) REFERENCES users(id),
+			CONSTRAINT fk_approval_reviewer FOREIGN KEY(reviewed_by) REFERENCES users(id) ON DELETE SET NULL,
 			INDEX idx_approval_status(status, requested_at)
 		)`,
 		`CREATE TABLE IF NOT EXISTS audit_logs (
