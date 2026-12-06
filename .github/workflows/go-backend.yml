@@ -1,0 +1,38 @@
+name: Go backend CI
+
+on:
+  push:
+    paths:
+      - "go-backend/**"
+      - ".github/workflows/go-backend.yml"
+  pull_request:
+    paths:
+      - "go-backend/**"
+      - ".github/workflows/go-backend.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go-backend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+          cache-dependency-path: go-backend/go.sum
+      - name: Resolve dependencies
+        run: go mod tidy
+      - name: Run tests
+        run: go test ./...
+      - name: Run static analysis
+        run: go vet ./...
+      - name: Build API
+        run: go build ./cmd/api
