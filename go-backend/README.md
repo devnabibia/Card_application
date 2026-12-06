@@ -1,0 +1,93 @@
+# Card Application — Go API
+
+A Go implementation of the Card Transaction System. It provides user registration/login, JWT-protected card management, transaction processing, transaction search and summaries. MySQL is the source of truth; Redis is an optional cache dependency and the API continues to run if Redis is unavailable.
+
+## Requirements
+- Go 1.26+
+- MySQL 8+
+- Redis 7+ (optional)
+
+## Run locally
+1. Create a MySQL database named `cardapp_go`.
+2. Copy `.env.example` to `.env` and export the values in your shell. The application reads environment variables; it does not load the file itself.
+3. Set `JWT_SECRET` to a random value of at least 32 characters.
+4. Run:
+
+```sh
+go mod tidy
+go run ./cmd/api
+```
+
+The API listens on port 8080 and automatically creates its tables on startup.
+
+## Docker Compose (recommended local setup)
+From this directory:
+
+```sh
+cp .env.example .env
+```
+
+Edit `.env` and set a unique secret (at least 32 characters), then start the full stack:
+
+```sh
+docker compose up --build
+```
+
+The API is available at `http://localhost:8080`; MySQL data is persisted in the `card_mysql_data` volume. Stop the stack with `docker compose down`. To remove the local database volume as well, use `docker compose down -v` (this permanently deletes local data).
+
+For a standalone image build:
+
+```sh
+docker build -t card-application-go .
+```
+
+When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port reachable from the API process. `DATABASE_DSN` can be used instead of the individual `DATABASE_*` settings. Redis is optional; if it is unavailable at startup, the API runs without caching.
+
+## API
+All endpoints are under `/api/v1`. Send JSON and use `Authorization: Bearer <token>` for protected routes.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Health check |
+| POST | `/api/v1/auth/register` | Register; creates a SYSTEM CARD |
+| POST | `/api/v1/auth/login` | Login |
+| GET | `/api/v1/users/me` | Current user |
+| GET | `/api/v1/cards` | List cards |
+| POST | `/api/v1/cards` | Create card |
+| GET | `/api/v1/cards/{id}` | Get card |
+| PUT | `/api/v1/cards/{id}` | Update card |
+| DELETE | `/api/v1/cards/{id}` | Delete non-system card |
+| POST | `/api/v1/cards/{id}/activate` | Activate card |
+| POST | `/api/v1/cards/{id}/deactivate` | Deactivate card |
+| GET | `/api/v1/transactions` | List transactions; optional `?keyword=` |
+| POST | `/api/v1/transactions` | Create transaction |
+| GET | `/api/v1/transactions/summary` | Spending summary |
+
+### Register
+```json
+{"email":"person@example.com","password":"a-strong-password"}
+```
+
+### Create a card
+```json
+{"label":"Everyday","card_no":"CARD-000123"}
+```
+
+### Create a transaction
+```json
+{"card_id":1,"amount":2500,"description":"Office supplies"}
+```
+
+Amounts are stored as integer minor units, matching the original project's integer amount field. A transaction can only be created against an active card owned by the authenticated user.
+
+## Security notes
+- Passwords are hashed with bcrypt.
+- JWTs use HS256 and expire after 24 hours.
+- Card and transaction queries are scoped to the authenticated user.
+- Request bodies are size-limited and reject unknown fields.
+- Configure a restrictive `CORS_ORIGIN` before production use; do not leave the wildcard default for a public browser client.
+- Use a strong, unique `JWT_SECRET` and keep database credentials out of source control.
+- Put the API behind HTTPS and a reverse proxy/load balancer for public production use.
+- The API currently uses a single 24-hour bearer token; there is no refresh-token or password-reset flow.
+- Amounts are integer minor units; the API does not perform currency conversion.
+- The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/` and defaults to a separate `cardapp_go` database. Existing Python records are not automatically migrated.
