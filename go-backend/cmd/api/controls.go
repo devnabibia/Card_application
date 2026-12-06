@@ -96,6 +96,16 @@ func (a *app) audit(r *http.Request, action, entity string, entityID int64, deta
 		uid(r), action, entity, entityID, details, r.RemoteAddr)
 }
 
+func (a *app) listUsers(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id,email,role,created_at,updated_at FROM users ORDER BY id DESC LIMIT 500")
+	if err != nil { writeError(w,500,"could not list users"); return }; defer rows.Close()
+	type item struct { ID int64 `json:"id"`; Email string `json:"email"`; Role string `json:"role"`; CreatedAt time.Time `json:"date_created"`; UpdatedAt time.Time `json:"date_modified"` }
+	out := []item{}
+	for rows.Next() { var v item; if err := rows.Scan(&v.ID,&v.Email,&v.Role,&v.CreatedAt,&v.UpdatedAt); err != nil { writeError(w,500,"could not read users"); return }; out=append(out,v) }
+	if err := rows.Err(); err != nil { writeError(w,500,"could not finish reading users"); return }
+	writeJSON(w,200,out)
+}
+
 func (a *app) setUserRole(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r); if !ok { return }
 	var in struct { Role string `json:"role"` }
