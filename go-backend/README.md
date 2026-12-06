@@ -127,7 +127,8 @@ Set `ADMIN_EMAIL` to the email address of an already registered account and rest
 |---|---|---|
 | POST | `/api/v1/approvals` | Submit an expense for approval |
 | GET | `/api/v1/approvals` | List the signed-in user's requests |
-| GET | `/api/v1/admin/users` | List users and roles (ADMIN only) |\n| PUT | `/api/v1/admin/users/{id}/role` | Change a user's role (ADMIN only) |
+| GET | `/api/v1/admin/users` | List users and roles (ADMIN only) |
+| PUT | `/api/v1/admin/users/{id}/role` | Change a user's role (ADMIN only) |
 | PUT | `/api/v1/admin/cards/{id}/limit` | Set a DAILY or MONTHLY card limit (ADMIN only) |
 | GET | `/api/v1/admin/approvals` | Review all requests (ADMIN only) |
 | POST | `/api/v1/admin/approvals/{id}/approve` | Approve and record the requested transaction |
