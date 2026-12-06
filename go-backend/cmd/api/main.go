@@ -44,6 +44,7 @@ type claims struct {
 type user struct {
 	ID int64 `json:"id"`
 	Email string `json:"email"`
+	Role string `json:"role"`
 	CreatedAt time.Time `json:"date_created"`
 	UpdatedAt time.Time `json:"date_modified"`
 }
@@ -151,7 +152,7 @@ func (a *app) register(w http.ResponseWriter,r *http.Request) {
 	_,err=tx.ExecContext(r.Context(),"INSERT INTO cards(label,card_no,status,user_id) VALUES('SYSTEM CARD',?,'PASSIVE',?)",number,id)
 	if err!=nil { writeError(w,500,"could not create the default card"); return }
 	if err=tx.Commit(); err!=nil { writeError(w,500,"could not finish account creation"); return }
-	u:=user{ID:id,Email:in.Email,CreatedAt:time.Now().UTC(),UpdatedAt:time.Now().UTC()}
+	u:=user{ID:id,Email:in.Email,Role:"USER",CreatedAt:time.Now().UTC(),UpdatedAt:time.Now().UTC()}
 	token,err:=a.token(id); if err!=nil { writeError(w,500,"could not create session"); return }
 	writeJSON(w,201,map[string]any{"user":u,"access_token":token,"token_type":"bearer"})
 }
@@ -159,13 +160,13 @@ func (a *app) register(w http.ResponseWriter,r *http.Request) {
 func (a *app) login(w http.ResponseWriter,r *http.Request) {
 	var in struct{ Email string `json:"email"`; Password string `json:"password"` }
 	if !decode(w,r,&in) { return }
-	var id int64; var hash string
-	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash FROM users WHERE email=?",strings.ToLower(strings.TrimSpace(in.Email))).Scan(&id,&hash)
+	var id int64; var hash, role string
+	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash,role FROM users WHERE email=?",strings.ToLower(strings.TrimSpace(in.Email))).Scan(&id,&hash,&role)
 	if err!=nil || bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil { writeError(w,401,"invalid email or password"); return }
 	_,_=a.db.ExecContext(r.Context(),"UPDATE cards SET status='ACTIVE' WHERE user_id=? AND label='SYSTEM CARD'",id)
 	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(id)).Err() }
 	token,err:=a.token(id); if err!=nil { writeError(w,500,"could not create session"); return }
-	writeJSON(w,200,map[string]any{"access_token":token,"token_type":"bearer"})
+	writeJSON(w,200,map[string]any{"access_token":token,"token_type":"bearer","role":role})
 }
 
 func (a *app) token(id int64)(string,error) {
@@ -188,7 +189,7 @@ func (a *app) auth(next http.Handler) http.Handler {
 func uid(r *http.Request) int64 { v,_:=r.Context().Value(userIDKey).(int64); return v }
 
 func (a *app) me(w http.ResponseWriter,r *http.Request) {
-	var u user; err:=a.db.QueryRowContext(r.Context(),"SELECT id,email,created_at,updated_at FROM users WHERE id=?",uid(r)).Scan(&u.ID,&u.Email,&u.CreatedAt,&u.UpdatedAt)
+	var u user; err:=a.db.QueryRowContext(r.Context(),"SELECT id,email,role,created_at,updated_at FROM users WHERE id=?",uid(r)).Scan(&u.ID,&u.Email,&u.Role,&u.CreatedAt,&u.UpdatedAt)
 	if err!=nil { writeError(w,404,"user not found"); return }; writeJSON(w,200,u)
 }
 func (a *app) listCards(w http.ResponseWriter,r *http.Request) {
