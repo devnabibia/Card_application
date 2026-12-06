@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -212,7 +213,8 @@ func (a *app) reviewApproval(w http.ResponseWriter, r *http.Request, decision st
 	_,err=tx.ExecContext(r.Context(),"UPDATE approval_requests SET status=?,reviewed_by=?,review_note=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?",decision,uid(r),in.Note,id)
 	if err!=nil{writeError(w,500,"could not save approval decision");return}
 	if err=tx.Commit();err!=nil{writeError(w,500,"could not complete approval decision");return}
-	a.audit(r,"APPROVAL_"+decision,"APPROVAL",id,`{"note":"`+strings.ReplaceAll(in.Note,"`","'")+`"}`)
+	details, _ := json.Marshal(map[string]string{"note": in.Note})
+	a.audit(r,"APPROVAL_"+decision,"APPROVAL",id,string(details))
 	if a.cache!=nil{_ = a.cache.Del(r.Context(),summaryCacheKey(userID)).Err()}
 	writeJSON(w,200,map[string]any{"approval_id":id,"status":decision})
 }
