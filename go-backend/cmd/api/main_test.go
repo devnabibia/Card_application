@@ -52,3 +52,92 @@ func TestPathIDValidation(t *testing.T) {
     req.SetPathValue("id", "0"); rec = httptest.NewRecorder()
     if _, ok := pathID(rec, req); ok || rec.Code != http.StatusBadRequest { t.Fatal("pathID must reject zero") }
 }
+
+func TestMySQLAPILifecycle(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_DSN is not configured")
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil { t.Fatalf("connect test database: %v", err) }
+	if err := migrate(ctx, db); err != nil { t.Fatalf("migrate test database: %v", err) }
+
+	a := &app{db: db, jwtKey: []byte(strings.Repeat("integration-secret-", 2))}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/auth/register", a.register)
+	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
+	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
+	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
+	mux.Handle("GET /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.getCard)))
+	mux.Handle("DELETE /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.deleteCard)))
+	mux.Handle("POST /api/v1/cards/{id}/activate", a.auth(http.HandlerFunc(a.activateCard)))
+	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
+	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
+	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
+
+	call := func(method, path, body, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" { req.Header.Set("Authorization", "Bearer "+token) }
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	decodeJSON := func(rec *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		var data map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil { t.Fatalf("decode response %q: %v", rec.Body.String(), err) }
+		return data
+	}
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	email := "integration-" + suffix + "@example.test"
+	register := call(http.MethodPost, "/api/v1/auth/register", fmt.Sprintf(`{"email":%q,"password":"integration-password"}`, email), "")
+	if register.Code != http.StatusCreated { t.Fatalf("register status=%d body=%s", register.Code, register.Body.String()) }
+	regData := decodeJSON(register)
+	token, ok := regData["access_token"].(string)
+	if !ok || token == "" { t.Fatal("registration did not return an access token") }
+	userData, _ := regData["user"].(map[string]any)
+	userID := int64(userData["id"].(float64))
+	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", userID)
+
+	me := call(http.MethodGet, "/api/v1/users/me", "", token)
+	if me.Code != http.StatusOK { t.Fatalf("me status=%d body=%s", me.Code, me.Body.String()) }
+	cards := call(http.MethodGet, "/api/v1/cards", "", token)
+	if cards.Code != http.StatusOK || !strings.Contains(cards.Body.String(), "SYSTEM CARD") { t.Fatalf("default card missing: %d %s", cards.Code, cards.Body.String()) }
+
+	created := call(http.MethodPost, "/api/v1/cards", `{"label":"Travel","card_no":"TRAVEL-001"}`, token)
+	if created.Code != http.StatusCreated { t.Fatalf("create card status=%d body=%s", created.Code, created.Body.String()) }
+	cardData := decodeJSON(created)
+	cardID := int64(cardData["id"].(float64))
+
+	inactiveTxn := call(http.MethodPost, "/api/v1/transactions", fmt.Sprintf(`{"card_id":%d,"amount":1200,"description":"coffee"}`, cardID), token)
+	if inactiveTxn.Code != http.StatusConflict { t.Fatalf("inactive card transaction status=%d, want 409", inactiveTxn.Code) }
+	activated := call(http.MethodPost, fmt.Sprintf("/api/v1/cards/%d/activate", cardID), "", token)
+	if activated.Code != http.StatusOK { t.Fatalf("activate status=%d body=%s", activated.Code, activated.Body.String()) }
+	createdTxn := call(http.MethodPost, "/api/v1/transactions", fmt.Sprintf(`{"card_id":%d,"amount":1200,"description":"coffee"}`, cardID), token)
+	if createdTxn.Code != http.StatusCreated { t.Fatalf("create transaction status=%d body=%s", createdTxn.Code, createdTxn.Body.String()) }
+	search := call(http.MethodGet, "/api/v1/transactions?keyword=coffee", "", token)
+	if search.Code != http.StatusOK || !strings.Contains(search.Body.String(), "coffee") { t.Fatalf("transaction search failed: %d %s", search.Code, search.Body.String()) }
+	summary := call(http.MethodGet, "/api/v1/transactions/summary", "", token)
+	if summary.Code != http.StatusOK || !strings.Contains(summary.Body.String(), `"active_card_total_spending":1200`) { t.Fatalf("summary failed: %d %s", summary.Code, summary.Body.String()) }
+
+	otherEmail := "other-" + suffix + "@example.test"
+	other := call(http.MethodPost, "/api/v1/auth/register", fmt.Sprintf(`{"email":%q,"password":"integration-password"}`, otherEmail), "")
+	if other.Code != http.StatusCreated { t.Fatalf("second register status=%d body=%s", other.Code, other.Body.String()) }
+	otherData := decodeJSON(other)
+	otherToken := otherData["access_token"].(string)
+	otherUser := otherData["user"].(map[string]any)
+	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", int64(otherUser["id"].(float64)))
+	crossUser := call(http.MethodGet, fmt.Sprintf("/api/v1/cards/%d", cardID), "", otherToken)
+	if crossUser.Code != http.StatusNotFound { t.Fatalf("cross-user card access status=%d, want 404", crossUser.Code) }
+
+	deleted := call(http.MethodDelete, fmt.Sprintf("/api/v1/cards/%d", cardID), "", token)
+	if deleted.Code != http.StatusOK { t.Fatalf("delete card status=%d body=%s", deleted.Code, deleted.Body.String()) }
+	protected := call(http.MethodDelete, "/api/v1/cards/1", "", token)
+	if protected.Code != http.StatusNotFound { t.Fatalf("system card deletion status=%d, want 404", protected.Code) }
+}
