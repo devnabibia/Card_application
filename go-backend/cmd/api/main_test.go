@@ -40,7 +40,7 @@ func TestDecodeRejectsUnknownAndTrailingJSON(t *testing.T) {
     bodies := []string{`{"email":"a@example.com","unexpected":true}`, `{"email":"a@example.com"} {"email":"b@example.com"}`}
     for _, body := range bodies {
         req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)); rec := httptest.NewRecorder()
-        var dst struct { Email string ` + "`json:"email"`" + ` }
+        var dst struct { Email string `json:"email"` }
         if decode(rec, req, &dst) || rec.Code != http.StatusBadRequest { t.Fatalf("decode should reject %s; status=%d", body, rec.Code) }
     }
 }
