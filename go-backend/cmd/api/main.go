@@ -229,32 +229,83 @@ func (a *app) activateCard(w http.ResponseWriter,r *http.Request){a.setCardStatu
 func (a *app) deactivateCard(w http.ResponseWriter,r *http.Request){a.setCardStatus(w,r,"PASSIVE")}
 func (a *app) cardByID(r *http.Request,id,owner int64)(card,error){var c card; err:=a.db.QueryRowContext(r.Context(),"SELECT id,label,card_no,status,user_id,created_at,updated_at FROM cards WHERE id=? AND user_id=?",id,owner).Scan(&c.ID,&c.Label,&c.Number,&c.Status,&c.UserID,&c.CreatedAt,&c.UpdatedAt); return c,err}
 
-func (a *app) createTransaction(w http.ResponseWriter,r *http.Request) {
-	var in struct{CardID int64 `json:"card_id"`; Amount int64 `json:"amount"`; Description string `json:"description"`}
-	if !decode(w,r,&in){return}; in.Description=strings.TrimSpace(in.Description)
-	if in.CardID<1 || in.Amount<=0 || in.Description=="" || len(in.Description)>200 { writeError(w,400,"card_id, positive amount and description are required"); return }
-	var status string; err:=a.db.QueryRowContext(r.Context(),"SELECT status FROM cards WHERE id=? AND user_id=?",in.CardID,uid(r)).Scan(&status)
-	if err!=nil { writeError(w,404,"card not found"); return }; if status!="ACTIVE" { writeError(w,409,"card is not active"); return }
-	var limitAmount int64; var period string
-	limitErr:=a.db.QueryRowContext(r.Context(),"SELECT limit_amount,period FROM card_limits WHERE card_id=?",in.CardID).Scan(&limitAmount,&period)
-	if limitErr==nil {
-		now:=time.Now().UTC(); start:=time.Date(now.Year(),now.Month(),now.Day(),0,0,0,0,time.UTC)
-		if period=="MONTHLY" { start=time.Date(now.Year(),now.Month(),1,0,0,0,0,time.UTC) }
+func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CardID int64 `json:"card_id"`
+		Amount int64 `json:"amount"`
+		Description string `json:"description"`
+	}
+	if !decode(w, r, &in) { return }
+	in.Description = strings.TrimSpace(in.Description)
+	if in.CardID < 1 || in.Amount <= 0 || in.Description == "" || len(in.Description) > 200 {
+		writeError(w, http.StatusBadRequest, "card_id, positive amount and description are required")
+		return
+	}
+
+	// Lock the owned card before checking its spend. Concurrent transaction
+	// requests for the same card serialize here, preventing limit overspend.
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not start transaction"); return }
+	defer tx.Rollback()
+
+	var status string
+	if err := tx.QueryRowContext(r.Context(), "SELECT status FROM cards WHERE id=? AND user_id=? FOR UPDATE", in.CardID, uid(r)).Scan(&status); err != nil {
+		writeError(w, http.StatusNotFound, "card not found")
+		return
+	}
+	if status != "ACTIVE" {
+		writeError(w, http.StatusConflict, "card is not active")
+		return
+	}
+
+	var limitAmount int64
+	var period string
+	limitErr := tx.QueryRowContext(r.Context(), "SELECT limit_amount,period FROM card_limits WHERE card_id=?", in.CardID).Scan(&limitAmount, &period)
+	if limitErr != nil && limitErr != sql.ErrNoRows {
+		writeError(w, http.StatusInternalServerError, "could not read card spending limit")
+		return
+	}
+
+	if limitErr == nil {
+		now := time.Now().UTC()
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		if period == "MONTHLY" { start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC) }
 		var spent int64
-		if err:=a.db.QueryRowContext(r.Context(),"SELECT COALESCE(SUM(amount),0) FROM transactions WHERE card_id=? AND created_at>=?",in.CardID,start).Scan(&spent); err!=nil { writeError(w,500,"could not check card spending limit"); return }
-		if spent+in.Amount>limitAmount {
-			res,err:=a.db.ExecContext(r.Context(),"INSERT INTO approval_requests(user_id,card_id,amount,description) VALUES(?,?,?,?)",uid(r),in.CardID,in.Amount,in.Description)
-			if err!=nil { writeError(w,500,"could not submit limit exception for approval"); return }
-			approvalID,_:=res.LastInsertId()
-			_,_=a.db.ExecContext(r.Context(),"INSERT INTO risk_alerts(user_id,card_id,approval_id,alert_type,severity,message) VALUES(?,?,?,'SPENDING_LIMIT_EXCEEDED','HIGH',?)",uid(r),in.CardID,approvalID,fmt.Sprintf("Attempted spend of %d exceeds the %s card limit",in.Amount,strings.ToLower(period)))
-			a.audit(r,"SPENDING_LIMIT_EXCEPTION_REQUESTED","APPROVAL",approvalID,fmt.Sprintf(`{"card_id":%d,"limit":%d,"spent":%d,"requested":%d}`,in.CardID,limitAmount,spent,in.Amount))
-			writeJSON(w,http.StatusAccepted,map[string]any{"approval_id":approvalID,"status":"PENDING","message":"spending limit exceeded; request sent for administrator approval"})
+		if err := tx.QueryRowContext(r.Context(), "SELECT COALESCE(SUM(amount),0) FROM transactions WHERE card_id=? AND created_at>=?", in.CardID, start).Scan(&spent); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not check card spending limit")
 			return
 		}
-	} else if limitErr!=sql.ErrNoRows { writeError(w,500,"could not read card spending limit"); return }
-	res,err:=a.db.ExecContext(r.Context(),"INSERT INTO transactions(card_id,amount,description) VALUES(?,?,?)",in.CardID,in.Amount,in.Description); if err!=nil { writeError(w,500,"could not create transaction"); return }; id,_:=res.LastInsertId()
-	a.audit(r,"TRANSACTION_CREATED","TRANSACTION",id,fmt.Sprintf(`{"card_id":%d,"amount":%d}`,in.CardID,in.Amount))
-	if a.cache!=nil { _=a.cache.Del(r.Context(),fmt.Sprintf("summary:%d",uid(r))).Err() }; var t transaction; err=a.db.QueryRowContext(r.Context(),"SELECT id,card_id,amount,description,created_at FROM transactions WHERE id=?",id).Scan(&t.ID,&t.CardID,&t.Amount,&t.Description,&t.CreatedAt); if err!=nil { writeError(w,500,"could not read transaction"); return }; writeJSON(w,201,t)
+		if in.Amount > limitAmount-spent {
+			res, err := tx.ExecContext(r.Context(), "INSERT INTO approval_requests(user_id,card_id,amount,description) VALUES(?,?,?,?)", uid(r), in.CardID, in.Amount, in.Description)
+			if err != nil { writeError(w, http.StatusInternalServerError, "could not submit limit exception for approval"); return }
+			approvalID, err := res.LastInsertId()
+			if err != nil { writeError(w, http.StatusInternalServerError, "could not create approval request"); return }
+			message := fmt.Sprintf("Attempted spend of %d exceeds the %s card limit", in.Amount, strings.ToLower(period))
+			if _, err := tx.ExecContext(r.Context(), "INSERT INTO risk_alerts(user_id,card_id,approval_id,alert_type,severity,message) VALUES(?,?,?,'SPENDING_LIMIT_EXCEEDED','HIGH',?)", uid(r), in.CardID, approvalID, message); err != nil {
+				writeError(w, http.StatusInternalServerError, "could not create spending risk alert")
+				return
+			}
+			if err := tx.Commit(); err != nil { writeError(w, http.StatusInternalServerError, "could not save approval request"); return }
+			a.audit(r, "SPENDING_LIMIT_EXCEPTION_REQUESTED", "APPROVAL", approvalID, fmt.Sprintf(`{"card_id":%d,"limit":%d,"spent":%d,"requested":%d}`, in.CardID, limitAmount, spent, in.Amount))
+			writeJSON(w, http.StatusAccepted, map[string]any{"approval_id": approvalID, "status": "PENDING", "message": "spending limit exceeded; request sent for administrator approval"})
+			return
+		}
+	}
+
+	res, err := tx.ExecContext(r.Context(), "INSERT INTO transactions(card_id,amount,description) VALUES(?,?,?)", in.CardID, in.Amount, in.Description)
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not create transaction"); return }
+	id, err := res.LastInsertId()
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not identify transaction"); return }
+	if err := tx.Commit(); err != nil { writeError(w, http.StatusInternalServerError, "could not save transaction"); return }
+
+	a.audit(r, "TRANSACTION_CREATED", "TRANSACTION", id, fmt.Sprintf(`{"card_id":%d,"amount":%d}`, in.CardID, in.Amount))
+	if a.cache != nil { _ = a.cache.Del(r.Context(), summaryCacheKey(uid(r))).Err() }
+	var created transaction
+	if err := a.db.QueryRowContext(r.Context(), "SELECT id,card_id,amount,description,created_at FROM transactions WHERE id=?", id).Scan(&created.ID, &created.CardID, &created.Amount, &created.Description, &created.CreatedAt); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read transaction")
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
 }
 func (a *app) listTransactions(w http.ResponseWriter,r *http.Request) {
 	q:="SELECT t.id,t.card_id,t.amount,t.description,t.created_at FROM transactions t JOIN cards c ON c.id=t.card_id WHERE c.user_id=?"; args:=[]any{uid(r)}
