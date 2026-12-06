@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"embed"
+	"io/fs"
 	"fmt"
 	"log"
 	"net/http"
@@ -20,6 +22,9 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 )
+
+//go:embed web/*
+var webFiles embed.FS
 
 const summaryCacheTTL = 30 * time.Second
 
@@ -95,6 +100,10 @@ func main() {
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
+
+	webFS, err := fs.Sub(webFiles, "web")
+	if err != nil { log.Fatalf("load web interface: %v", err) }
+	mux.Handle("GET /", http.FileServer(http.FS(webFS)))
 
 	handler := cors(logging(mux))
 	addr := ":"+env("PORT","8080")
