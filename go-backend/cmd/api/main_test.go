@@ -107,6 +107,9 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	regData := decodeJSON(register)
 	token, ok := regData["access_token"].(string)
 	if !ok || token == "" { t.Fatal("registration did not return an access token") }
+	login := call(http.MethodPost, "/api/v1/auth/login", fmt.Sprintf(`{"email":%q,"password":"integration-password"}`, email), "")
+	if login.Code != http.StatusOK { t.Fatalf("login status=%d body=%s", login.Code, login.Body.String()) }
+	token = decodeJSON(login)["access_token"].(string)
 	userData, _ := regData["user"].(map[string]any)
 	userID := int64(userData["id"].(float64))
 	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", userID)
@@ -115,6 +118,16 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if me.Code != http.StatusOK { t.Fatalf("me status=%d body=%s", me.Code, me.Body.String()) }
 	cards := call(http.MethodGet, "/api/v1/cards", "", token)
 	if cards.Code != http.StatusOK || !strings.Contains(cards.Body.String(), "SYSTEM CARD") { t.Fatalf("default card missing: %d %s", cards.Code, cards.Body.String()) }
+	var listedCards []map[string]any
+	if err := json.Unmarshal(cards.Body.Bytes(), &listedCards); err != nil { t.Fatal(err) }
+	var systemCardID int64
+	for _, item := range listedCards {
+		if item["label"] == "SYSTEM CARD" {
+			systemCardID = int64(item["id"].(float64))
+			if item["status"] != "ACTIVE" { t.Fatalf("login should activate SYSTEM CARD, got %v", item["status"]) }
+		}
+	}
+	if systemCardID == 0 { t.Fatal("SYSTEM CARD id not found") }
 
 	created := call(http.MethodPost, "/api/v1/cards", `{"label":"Travel","card_no":"TRAVEL-001"}`, token)
 	if created.Code != http.StatusCreated { t.Fatalf("create card status=%d body=%s", created.Code, created.Body.String()) }
@@ -144,6 +157,6 @@ func TestMySQLAPILifecycle(t *testing.T) {
 
 	deleted := call(http.MethodDelete, fmt.Sprintf("/api/v1/cards/%d", cardID), "", token)
 	if deleted.Code != http.StatusOK { t.Fatalf("delete card status=%d body=%s", deleted.Code, deleted.Body.String()) }
-	protected := call(http.MethodDelete, "/api/v1/cards/1", "", token)
+	protected := call(http.MethodDelete, fmt.Sprintf("/api/v1/cards/%d", systemCardID), "", token)
 	if protected.Code != http.StatusNotFound { t.Fatalf("system card deletion status=%d, want 404", protected.Code) }
 }
