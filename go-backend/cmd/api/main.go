@@ -144,6 +144,7 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash FROM users WHERE email=?",strings.ToLower(strings.TrimSpace(in.Email))).Scan(&id,&hash)
 	if err!=nil || bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil { writeError(w,401,"invalid email or password"); return }
 	_,_=a.db.ExecContext(r.Context(),"UPDATE cards SET status='ACTIVE' WHERE user_id=? AND label='SYSTEM CARD'",id)
+	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(id)).Err() }
 	token,err:=a.token(id); if err!=nil { writeError(w,500,"could not create session"); return }
 	writeJSON(w,200,map[string]any{"access_token":token,"token_type":"bearer"})
 }
@@ -173,12 +174,12 @@ func (a *app) me(w http.ResponseWriter,r *http.Request) {
 }
 func (a *app) listCards(w http.ResponseWriter,r *http.Request) {
 	rows,err:=a.db.QueryContext(r.Context(),"SELECT id,label,card_no,status,user_id,created_at,updated_at FROM cards WHERE user_id=? ORDER BY id DESC",uid(r)); if err!=nil { writeError(w,500,"could not list cards"); return }; defer rows.Close()
-	out:=[]card{}; for rows.Next(){ var c card; if err:=rows.Scan(&c.ID,&c.Label,&c.Number,&c.Status,&c.UserID,&c.CreatedAt,&c.UpdatedAt); err!=nil { writeError(w,500,"could not read cards"); return }; out=append(out,c) }; writeJSON(w,200,out)
+	out:=[]card{}; for rows.Next(){ var c card; if err:=rows.Scan(&c.ID,&c.Label,&c.Number,&c.Status,&c.UserID,&c.CreatedAt,&c.UpdatedAt); err!=nil { writeError(w,500,"could not read cards"); return }; out=append(out,c) }; if err:=rows.Err(); err!=nil { writeError(w,500,"could not finish reading cards"); return }; writeJSON(w,200,out)
 }
 func (a *app) createCard(w http.ResponseWriter,r *http.Request) {
 	var in struct{ Label string `json:"label"`; Number string `json:"card_no"` }
 	if !decode(w,r,&in){return}; in.Label=strings.TrimSpace(in.Label); in.Number=strings.TrimSpace(in.Number)
-	if in.Label=="" || len(in.Label)>100 || in.Number=="" || len(in.Number)>32 { writeError(w,400,"label and card_no are required"); return }
+	if in.Label=="" || strings.EqualFold(in.Label,"SYSTEM CARD") || len(in.Label)>100 || in.Number=="" || len(in.Number)>32 { writeError(w,400,"a non-reserved label and card_no are required"); return }
 	res,err:=a.db.ExecContext(r.Context(),"INSERT INTO cards(label,card_no,status,user_id) VALUES(?,?,'PASSIVE',?)",in.Label,in.Number,uid(r))
 	if err!=nil { writeError(w,409,"card could not be created; card number may already exist"); return }; id,_:=res.LastInsertId()
 	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(uid(r))).Err() }
@@ -188,7 +189,7 @@ func (a *app) getCard(w http.ResponseWriter,r *http.Request) { id,ok:=pathID(w,r
 func (a *app) updateCard(w http.ResponseWriter,r *http.Request) {
 	id,ok:=pathID(w,r); if !ok{return}; var in struct{Label string `json:"label"`; Number string `json:"card_no"`; Status string `json:"status"`}
 	if !decode(w,r,&in){return}; in.Label=strings.TrimSpace(in.Label); in.Number=strings.TrimSpace(in.Number); in.Status=strings.ToUpper(strings.TrimSpace(in.Status))
-	if in.Label=="" || len(in.Label)>100 || in.Number=="" || len(in.Number)>32 || (in.Status!="ACTIVE" && in.Status!="PASSIVE") { writeError(w,400,"valid label, card_no and status (ACTIVE or PASSIVE) are required"); return }
+	if in.Label=="" || strings.EqualFold(in.Label,"SYSTEM CARD") || len(in.Label)>100 || in.Number=="" || len(in.Number)>32 || (in.Status!="ACTIVE" && in.Status!="PASSIVE") { writeError(w,400,"a non-reserved label, card_no and status (ACTIVE or PASSIVE) are required"); return }
 	res,err:=a.db.ExecContext(r.Context(),"UPDATE cards SET label=?,card_no=?,status=? WHERE id=? AND user_id=? AND label<>'SYSTEM CARD'",in.Label,in.Number,in.Status,id,uid(r)); if err!=nil { writeError(w,409,"card update failed; card number may already exist"); return }; n,_:=res.RowsAffected(); if n==0 { writeError(w,404,"card not found or system card cannot be edited"); return }
 	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(uid(r))).Err() }
 	c,err:=a.cardByID(r,id,uid(r)); if err!=nil { writeError(w,500,"could not read updated card"); return }; writeJSON(w,200,c)
@@ -217,7 +218,7 @@ func (a *app) listTransactions(w http.ResponseWriter,r *http.Request) {
 	if keyword:=strings.TrimSpace(r.URL.Query().Get("keyword")); keyword!="" { q+=" AND t.description LIKE ?"; args=append(args,"%"+keyword+"%") }
 	q+=" ORDER BY t.created_at DESC LIMIT 500"
 	rows,err:=a.db.QueryContext(r.Context(),q,args...); if err!=nil { writeError(w,500,"could not list transactions"); return }; defer rows.Close()
-	out:=[]transaction{}; for rows.Next(){var t transaction; if err:=rows.Scan(&t.ID,&t.CardID,&t.Amount,&t.Description,&t.CreatedAt); err!=nil {writeError(w,500,"could not read transactions");return};out=append(out,t)}; writeJSON(w,200,out)
+	out:=[]transaction{}; for rows.Next(){var t transaction; if err:=rows.Scan(&t.ID,&t.CardID,&t.Amount,&t.Description,&t.CreatedAt); err!=nil {writeError(w,500,"could not read transactions");return};out=append(out,t)}; if err:=rows.Err(); err!=nil { writeError(w,500,"could not finish reading transactions"); return }; writeJSON(w,200,out)
 }
 func (a *app) transactionSummary(w http.ResponseWriter,r *http.Request) {
 	cacheKey:=summaryCacheKey(uid(r))
