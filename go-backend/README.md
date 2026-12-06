@@ -20,6 +20,21 @@ go run ./cmd/api
 
 The API listens on port 8080 and automatically creates its tables on startup.
 
+## Tests
+Run the unit tests with:
+
+```sh
+go test ./...
+```
+
+The MySQL lifecycle integration test runs when `TEST_DATABASE_DSN` is set. It creates its own uniquely named test accounts and removes them after the test. For example, with a local MySQL instance and an empty test database:
+
+```sh
+TEST_DATABASE_DSN='user:password@tcp(127.0.0.1:3306)/cardapp_go?parseTime=true&loc=UTC' go test -v ./...
+```
+
+GitHub Actions starts a disposable MySQL service and runs both normal and race-enabled integration tests, static analysis, a Go build, Docker image build, and Compose validation.
+
 ## Docker Compose (recommended local setup)
 From this directory:
 
