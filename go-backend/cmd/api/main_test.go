@@ -71,6 +71,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil { t.Fatalf("connect test database: %v", err) }
 	if err := migrate(ctx, db); err != nil { t.Fatalf("migrate test database: %v", err) }
+	if err := migrateControls(ctx, db); err != nil { t.Fatalf("migrate controls database: %v", err) }
 
 	a := &app{db: db, jwtKey: []byte(strings.Repeat("integration-secret-", 2))}
 	mux := http.NewServeMux()
@@ -85,6 +86,11 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
+	mux.Handle("POST /api/v1/approvals", a.auth(http.HandlerFunc(a.requestApproval)))
+	mux.Handle("GET /api/v1/approvals", a.auth(http.HandlerFunc(a.listMyApprovals)))
+	mux.Handle("PUT /api/v1/admin/cards/{id}/limit", a.adminOnly(http.HandlerFunc(a.setCardLimit)))
+	mux.Handle("GET /api/v1/admin/approvals", a.adminOnly(http.HandlerFunc(a.listApprovals)))
+	mux.Handle("POST /api/v1/admin/approvals/{id}/approve", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"APPROVED") })))
 
 	call := func(method, path, body, token string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -144,6 +150,19 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if search.Code != http.StatusOK || !strings.Contains(search.Body.String(), "coffee") { t.Fatalf("transaction search failed: %d %s", search.Code, search.Body.String()) }
 	summary := call(http.MethodGet, "/api/v1/transactions/summary", "", token)
 	if summary.Code != http.StatusOK || !strings.Contains(summary.Body.String(), `"active_card_total_spending":1200`) { t.Fatalf("summary failed: %d %s", summary.Code, summary.Body.String()) }
+
+	// Admin-configured spending limits turn over-limit transactions into approval requests.
+	if _, err := db.ExecContext(context.Background(), "UPDATE users SET role='ADMIN' WHERE id=?", userID); err != nil { t.Fatal(err) }
+	limit := call(http.MethodPut, fmt.Sprintf("/api/v1/admin/cards/%d/limit", cardID), `{"limit_amount":1500,"period":"DAILY"}`, token)
+	if limit.Code != http.StatusOK { t.Fatalf("set card limit status=%d body=%s", limit.Code, limit.Body.String()) }
+	overLimit := call(http.MethodPost, "/api/v1/transactions", fmt.Sprintf(`{"card_id":%d,"amount":400,"description":"limit test"}`, cardID), token)
+	if overLimit.Code != http.StatusAccepted { t.Fatalf("over-limit transaction status=%d body=%s", overLimit.Code, overLimit.Body.String()) }
+	approvalData := decodeJSON(overLimit)
+	approvalID := int64(approvalData["approval_id"].(float64))
+	approvals := call(http.MethodGet, "/api/v1/admin/approvals", "", token)
+	if approvals.Code != http.StatusOK || !strings.Contains(approvals.Body.String(), `"PENDING"`) { t.Fatalf("admin approvals status=%d body=%s", approvals.Code, approvals.Body.String()) }
+	approved := call(http.MethodPost, fmt.Sprintf("/api/v1/admin/approvals/%d/approve", approvalID), `{"note":"approved in integration test"}`, token)
+	if approved.Code != http.StatusOK || !strings.Contains(approved.Body.String(), `"APPROVED"`) { t.Fatalf("approval decision status=%d body=%s", approved.Code, approved.Body.String()) }
 
 	otherEmail := "other-" + suffix + "@example.test"
 	other := call(http.MethodPost, "/api/v1/auth/register", fmt.Sprintf(`{"email":%q,"password":"integration-password"}`, otherEmail), "")
