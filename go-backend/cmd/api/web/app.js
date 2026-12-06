@@ -36,6 +36,10 @@ async function loadDashboard() {
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
   renderCards(); renderTransactions(transactions); renderTransactionCardOptions();
+  const isAdmin = user.role === "ADMIN";
+  $("admin-nav").hidden = !isAdmin;
+  $("admin").hidden = !isAdmin;
+  if (isAdmin) await loadAdminDashboard();
 }
 function renderCards() {
   $("cards-list").innerHTML = state.cards.length ? state.cards.map(card => {
@@ -58,6 +62,18 @@ function renderTransactionCardOptions() {
   $("show-transaction-form").disabled = active.length === 0;
 }
 async function refresh() { try { notice(""); await loadDashboard(); } catch (error) { notice(error.message); if (/token|unauthor/i.test(error.message)) signOut(); } }
+
+async function loadAdminDashboard() {
+  const [users, approvals, risks, audit] = await Promise.all([
+    api("/api/v1/admin/users"), api("/api/v1/admin/approvals"),
+    api("/api/v1/admin/risk-alerts"), api("/api/v1/admin/audit-logs")
+  ]);
+  $("admin-users").innerHTML = users.length ? users.map(u => `<tr><td>${safe(u.email)}</td><td><span class="role-pill">${safe(u.role)}</span></td><td><select data-user-role="${u.id}" aria-label="Role for ${safe(u.email)}"><option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option><option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option></select></td></tr>`).join("") : '<tr><td colspan="3" class="empty-state">No users found.</td></tr>';
+  $("admin-approvals").innerHTML = approvals.length ? approvals.map(a => `<tr><td>#${a.id} · User ${a.user_id}<br><small>${safe(a.description)}</small></td><td>${money(a.amount)}</td><td><span class="role-pill">${safe(a.status)}</span></td><td>${a.status === "PENDING" ? `<div class="admin-actions"><button class="mini-action approve" data-approval="approve" data-id="${a.id}">Approve</button><button class="mini-action reject" data-approval="reject" data-id="${a.id}">Reject</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No approval requests.</td></tr>';
+  $("admin-risks").innerHTML = risks.length ? risks.map(r => `<tr><td>${safe(r.message)}<br><small>User ${r.user_id} · Card ${r.card_id}</small></td><td><span class="severity ${safe(r.severity.toLowerCase())}">${safe(r.severity)}</span></td><td>${safe(r.status)}</td><td>${r.status === "OPEN" ? `<div class="admin-actions"><button class="mini-action" data-risk="REVIEWED" data-id="${r.id}">Reviewed</button><button class="mini-action reject" data-risk="DISMISSED" data-id="${r.id}">Dismiss</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No risk alerts.</td></tr>';
+  $("admin-audit").innerHTML = audit.length ? audit.map(a => `<tr><td>${safe(a.action)}</td><td>${safe(a.entity_type)} #${a.entity_id}</td><td>${a.actor_user_id ?? "System"}</td><td>${safe(a.ip_address)}</td><td>${safe(date(a.created_at))}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-state">No audit events yet.</td></tr>';
+}
+
 function signOut() { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; showAuth(); }
 $("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); authMode(); });
 $("auth-form").addEventListener("submit", async (event) => {
@@ -105,5 +121,31 @@ $("transaction-search").addEventListener("input", () => {
     catch(error) { notice(error.message); }
   }, 250);
 });
+
+$("admin-refresh").addEventListener("click", async () => { try { await loadAdminDashboard(); notice("Administration data refreshed."); } catch (error) { notice(error.message); } });
+$("admin-users").addEventListener("change", async (event) => {
+  const select = event.target.closest("select[data-user-role]"); if (!select) return;
+  try { await api(`/api/v1/admin/users/${select.dataset.userRole}/role`, { method:"PUT", body:JSON.stringify({ role:select.value }) }); notice("User role updated."); await loadAdminDashboard(); }
+  catch(error) { notice(error.message); await loadAdminDashboard(); }
+});
+$("admin-limit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api(`/api/v1/admin/cards/${Number($("limit-card-id").value)}/limit`, { method:"PUT", body:JSON.stringify({ limit_amount:Number($("limit-amount").value), period:$("limit-period").value }) });
+    $("admin-limit-form").reset(); notice("Card spending limit saved.");
+  } catch(error) { notice(error.message); }
+});
+$("admin-approvals").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-approval]"); if (!button) return;
+  const note = prompt("Optional review note:") || "";
+  try { await api(`/api/v1/admin/approvals/${button.dataset.id}/${button.dataset.approval}`, { method:"POST", body:JSON.stringify({ note }) }); notice(`Approval request ${button.dataset.approval}d.`); await loadAdminDashboard(); }
+  catch(error) { notice(error.message); }
+});
+$("admin-risks").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-risk]"); if (!button) return;
+  try { await api(`/api/v1/admin/risk-alerts/${button.dataset.id}`, { method:"PUT", body:JSON.stringify({ status:button.dataset.risk }) }); notice("Risk alert updated."); await loadAdminDashboard(); }
+  catch(error) { notice(error.message); }
+});
+
 authMode();
 if (state.token) { showApp(); refresh(); } else showAuth();
