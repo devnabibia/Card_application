@@ -60,7 +60,7 @@ When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port 
 
 ## Web interface
 
-The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description search, and the transaction summary. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
+The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description search, the transaction summary, and an administrator dashboard for user roles, spending limits, approvals, risk alerts, and audit history. The admin dashboard is visible only to accounts with the `ADMIN` role. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
 
 ## Migrating existing data
 
