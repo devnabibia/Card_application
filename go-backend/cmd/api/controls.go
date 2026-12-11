@@ -68,6 +68,14 @@ func migrateControls(ctx context.Context, db *sql.DB) error {
 			CONSTRAINT fk_risk_approval FOREIGN KEY(approval_id) REFERENCES approval_requests(id) ON DELETE SET NULL,
 			INDEX idx_risk_status(status, created_at)
 		)`,
+		`CREATE TABLE IF NOT EXISTS security_events (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			email VARCHAR(190) NOT NULL DEFAULT '',
+			ip_address VARCHAR(64) NOT NULL DEFAULT '',
+			event_type VARCHAR(40) NOT NULL,
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			INDEX idx_security_event_type(event_type,created_at)
+		)`,
 		`CREATE TABLE IF NOT EXISTS transaction_idempotency (
 			user_id BIGINT NOT NULL,
 			idempotency_key VARCHAR(128) NOT NULL,
