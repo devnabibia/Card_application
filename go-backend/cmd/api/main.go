@@ -103,6 +103,7 @@ func main() {
 	mux.Handle("POST /api/v1/cards/{id}/activate", a.auth(http.HandlerFunc(a.activateCard)))
 	mux.Handle("POST /api/v1/cards/{id}/deactivate", a.auth(http.HandlerFunc(a.deactivateCard)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
+	mux.Handle("GET /api/v1/transactions/trend", a.auth(http.HandlerFunc(a.transactionTrend)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
 	mux.Handle("GET /api/v1/transactions/{id}", a.auth(http.HandlerFunc(a.getTransaction)))
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
@@ -351,6 +352,33 @@ func (a *app) getTransaction(w http.ResponseWriter,r *http.Request) {
 	if err!=nil { writeError(w,500,"could not load transaction details"); return }
 	writeJSON(w,200,result)
 }
+
+func (a *app) transactionTrend(w http.ResponseWriter, r *http.Request) {
+	const days = 7
+	start := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -(days-1))
+	rows, err := a.db.QueryContext(r.Context(), `SELECT DATE_FORMAT(t.created_at,'%Y-%m-%d'), COALESCE(SUM(t.amount),0)
+		FROM transactions t JOIN cards c ON c.id=t.card_id
+		WHERE c.user_id=? AND t.created_at>=?
+		GROUP BY DATE_FORMAT(t.created_at,'%Y-%m-%d') ORDER BY DATE_FORMAT(t.created_at,'%Y-%m-%d')`, uid(r), start)
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not load spending trend"); return }
+	defer rows.Close()
+	totals := make(map[string]int64, days)
+	for rows.Next() {
+		var day string
+		var amount int64
+		if err := rows.Scan(&day, &amount); err != nil { writeError(w, 500, "could not read spending trend"); return }
+		totals[day] = amount
+	}
+	if err := rows.Err(); err != nil { writeError(w, 500, "could not finish spending trend"); return }
+	out := make([]map[string]any, 0, days)
+	for i:=0; i<days; i++ {
+		day := start.AddDate(0,0,i)
+		key := day.Format("2006-01-02")
+		out = append(out, map[string]any{"date":key, "label":day.Format("Mon"), "amount":totals[key]})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (a *app) transactionSummary(w http.ResponseWriter,r *http.Request) {
 	cacheKey:=summaryCacheKey(uid(r))
 	if a.cache!=nil { if data,err:=a.cache.Get(r.Context(),cacheKey).Bytes(); err==nil { var cached map[string]int64; if json.Unmarshal(data,&cached)==nil { writeJSON(w,200,cached); return } } }
