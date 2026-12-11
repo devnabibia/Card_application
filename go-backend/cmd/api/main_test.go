@@ -38,6 +38,15 @@ func TestWalletUsernameValidation(t *testing.T) {
 	}
 }
 
+func TestValidTransactionPIN(t *testing.T) {
+	for _, pin := range []string{"000000", "123456", "999999"} {
+		if !validTransactionPIN(pin) { t.Errorf("expected %q to be valid", pin) }
+	}
+	for _, pin := range []string{"", "12345", "1234567", "12a456", " 12345"} {
+		if validTransactionPIN(pin) { t.Errorf("expected %q to be invalid", pin) }
+	}
+}
+
 func TestSummaryCacheKeyIsUserScoped(t *testing.T) {
     if got, want := summaryCacheKey(42), "summary:42"; got != want { t.Fatalf("got %q, want %q", got, want) }
     if summaryCacheKey(42) == summaryCacheKey(43) { t.Fatal("different users must not share summary cache entries") }
@@ -122,6 +131,11 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
 	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
 	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
+	mux.Handle("GET /api/v1/wallet/pin", a.auth(http.HandlerFunc(a.walletPIN)))
+	mux.Handle("PUT /api/v1/wallet/pin", a.auth(http.HandlerFunc(a.walletPIN)))
+	mux.Handle("GET /api/v1/notifications", a.auth(http.HandlerFunc(a.listNotifications)))
+	mux.Handle("POST /api/v1/notifications/read-all", a.auth(http.HandlerFunc(a.markAllNotificationsRead)))
+	mux.Handle("POST /api/v1/notifications/{id}/read", a.auth(http.HandlerFunc(a.markNotificationRead)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
 	mux.Handle("GET /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.getCard)))
@@ -274,7 +288,9 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if wallet.Code != http.StatusOK || !strings.Contains(wallet.Body.String(), `"currency":"KES"`) { t.Fatalf("wallet creation failed: %d %s", wallet.Code, wallet.Body.String()) }
 	otherWallet := call(http.MethodGet, "/api/v1/wallet", "", otherToken)
 	if otherWallet.Code != http.StatusOK { t.Fatalf("recipient wallet creation failed: %d %s", otherWallet.Code, otherWallet.Body.String()) }
-	insufficient := callWithKey(http.MethodPost, "/api/v1/wallet/transfers", fmt.Sprintf(`{"recipient_email":%q,"amount":100,"memo":"test"}`, otherEmail), token, "wallet-test-"+suffix)
+	pinSetup := call(http.MethodPut, "/api/v1/wallet/pin", `{"pin":"123456"}`, token)
+	if pinSetup.Code != http.StatusOK { t.Fatalf("transaction PIN setup failed: %d %s", pinSetup.Code, pinSetup.Body.String()) }
+	insufficient := callWithKey(http.MethodPost, "/api/v1/wallet/transfers", fmt.Sprintf(`{"recipient_email":%q,"amount":100,"memo":"test","pin":"123456"}`, otherEmail), token, "wallet-test-"+suffix)
 	if insufficient.Code != http.StatusConflict || !strings.Contains(insufficient.Body.String(), "insufficient wallet balance") { t.Fatalf("wallet must reject unfunded transfer: %d %s", insufficient.Code, insufficient.Body.String()) }
 	crossUser := call(http.MethodGet, fmt.Sprintf("/api/v1/cards/%d", cardID), "", otherToken)
 	if crossUser.Code != http.StatusNotFound { t.Fatalf("cross-user card access status=%d, want 404", crossUser.Code) }
