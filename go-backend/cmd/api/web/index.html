@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101827">
   <meta name="description" content="A secure personal wallet and card activity manager.">
   <title>Cardspace — Wallet and Card Management</title>
-  <link rel="stylesheet" href="/styles.css?v=20261211-hardening">
+  <link rel="stylesheet" href="/styles.css?v=20261211-account-security">
 </head>
 <body>
   <main class="shell">
@@ -171,6 +171,19 @@
         <section id="security" class="section">
           <div class="section-heading"><div><h2>Account security</h2><p class="muted">Protect sign-ins with an authenticator app.</p></div></div>
           <article class="admin-panel security-panel">
+            <div class="password-security">
+              <div><strong>Account password</strong><p class="muted">Use a unique password of at least 10 characters. Changing it signs out every device.</p></div>
+              <form id="change-password-form" class="inline-form">
+                <label>Current password<input id="change-current-password" type="password" autocomplete="current-password" minlength="8" maxlength="72" required></label>
+                <label>New password<input id="change-new-password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+                <label>Confirm new password<input id="change-confirm-password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+                <button id="change-password-button" class="primary" type="submit">Change password</button>
+              </form>
+            </div>
+            <div class="security-activity">
+              <div class="section-heading"><div><h3>Recent sign-in activity</h3><p class="muted">Recent successful and unsuccessful sign-in attempts for this account.</p></div><button id="security-activity-refresh" class="secondary" type="button">Refresh</button></div>
+              <div id="security-activity-list" class="sessions-list"><p class="empty-state">Loading account activity…</p></div>
+            </div>
             <div class="pin-security"><div><strong>Wallet transaction PIN</strong><p id="wallet-pin-status" class="muted">Checking transaction PIN…</p></div><form id="wallet-pin-form" class="inline-form"><label id="wallet-pin-current-label" hidden>Current PIN<input id="wallet-pin-current" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{6}" maxlength="6"></label><label>New six-digit PIN<input id="wallet-pin-new" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label><label>Confirm new PIN<input id="wallet-pin-confirm" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label><button id="wallet-pin-save" class="primary" type="submit">Set transaction PIN</button></form><p class="muted security-note">Five incorrect attempts temporarily lock the PIN for 15 minutes. Cardspace stores only a one-way password hash.</p></div>
             <div class="device-sessions">
               <div class="section-heading"><div><h3>Signed-in devices</h3><p class="muted">Review active sessions and revoke access from devices you no longer use.</p></div><button id="sessions-refresh" class="secondary" type="button">Refresh</button></div>
