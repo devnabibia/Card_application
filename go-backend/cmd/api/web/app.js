@@ -95,7 +95,7 @@ function exportWalletStatementCSV() {
   if (!statement) return;
   const quoteText = value => {
     let text = String(value ?? "");
-    if (/^[\\t\\r ]*[=+@-]/.test(text)) text = "'" + text;
+    if (/^[\t\r ]*[=+@-]/.test(text)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
   };
   const lines = [
@@ -111,7 +111,7 @@ function exportWalletStatementCSV() {
     const signed = item.direction === "SENT" ? -Number(item.amount) : Number(item.amount);
     lines.push([item.created_at,item.reference,item.direction,item.counterparty,item.memo].map(quoteText).concat([signed,quoteText(item.status)]));
   }
-  const csv = "\\uFEFF" + lines.map(row => row.join(",")).join("\\r\\n");
+  const csv = "\uFEFF" + lines.map(row => row.join(",")).join("\r\n");
   const blob = new Blob([csv], {type:"text/csv;charset=utf-8"});
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
