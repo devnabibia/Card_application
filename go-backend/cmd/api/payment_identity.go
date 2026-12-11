@@ -45,6 +45,7 @@ func (a *app) walletProfile(w http.ResponseWriter, r *http.Request) {
 	if !decode(w,r,&in) { return }
 	in.Username = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(in.Username,"@")))
 	in.PhoneNumber = normalizeKenyaPhone(in.PhoneNumber)
+	if in.Username == "" && in.PhoneNumber == "" { writeError(w,400,"set at least a username or phone number"); return }
 	if in.Username != "" && !usernamePattern.MatchString(in.Username) { writeError(w,400,"username must be 3–24 characters using lowercase letters, numbers or underscores"); return }
 	if in.PhoneNumber != "" && !kenyaPhonePattern.MatchString(in.PhoneNumber) { writeError(w,400,"enter a valid Kenyan mobile number, e.g. 0712345678"); return }
 	_, err := a.db.ExecContext(r.Context(), `INSERT INTO wallet_profiles(user_id,username,phone_number) VALUES(?,?,?)
