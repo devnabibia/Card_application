@@ -136,8 +136,19 @@
             <div class="table-wrap"><table><thead><tr><th>Date</th><th>Reference</th><th>Direction</th><th>Other account</th><th>Memo</th><th class="amount-cell">Amount</th></tr></thead><tbody id="wallet-statement-rows"><tr><td colspan="6" class="empty-state">Choose dates and generate a statement.</td></tr></tbody></table></div>
             <p id="wallet-statement-note" class="muted" aria-live="polite">Statements include posted internal Cardspace transfers only. Maximum date range: 366 days.</p>
           </article>
-          <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers.</p></div></div>
-          <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th></tr></thead><tbody id="wallet-history"><tr><td colspan="6" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
+          <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers. Download a receipt for any posted transfer.</p></div></div>
+          <p id="wallet-limit-summary" class="muted wallet-limit-summary">Loading wallet limits…</p>
+          <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th><th>Receipt</th></tr></thead><tbody id="wallet-history"><tr><td colspan="7" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
+          <article class="admin-panel wallet-disputes-panel">
+            <div class="section-heading"><div><h3>Report a transfer problem</h3><p class="muted">Submit a dispute for a transfer shown in your wallet activity.</p></div></div>
+            <form id="wallet-dispute-form" class="inline-form wallet-form">
+              <label>Transfer ID<input id="wallet-dispute-transfer" type="number" min="1" required placeholder="Transfer ID"></label>
+              <label>Reason<select id="wallet-dispute-reason"><option value="INCORRECT_RECIPIENT">Incorrect recipient</option><option value="UNAUTHORIZED">I did not authorize this</option><option value="DUPLICATE">Duplicate transfer</option><option value="OTHER">Other</option></select></label>
+              <label>Details<input id="wallet-dispute-details" type="text" maxlength="1000" placeholder="Explain what happened"></label>
+              <button class="primary" type="submit">Submit dispute</button>
+            </form>
+            <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Reason</th><th>Status</th><th>Opened</th><th>Admin note</th></tr></thead><tbody id="wallet-disputes"><tr><td colspan="5" class="empty-state">No disputes submitted.</td></tr></tbody></table></div>
+          </article>
         </section>
 
         <section id="reports" class="section">
@@ -161,6 +172,10 @@
           <div class="section-heading"><div><h2>Account security</h2><p class="muted">Protect sign-ins with an authenticator app.</p></div></div>
           <article class="admin-panel security-panel">
             <div class="pin-security"><div><strong>Wallet transaction PIN</strong><p id="wallet-pin-status" class="muted">Checking transaction PIN…</p></div><form id="wallet-pin-form" class="inline-form"><label id="wallet-pin-current-label" hidden>Current PIN<input id="wallet-pin-current" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{6}" maxlength="6"></label><label>New six-digit PIN<input id="wallet-pin-new" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label><label>Confirm new PIN<input id="wallet-pin-confirm" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label><button id="wallet-pin-save" class="primary" type="submit">Set transaction PIN</button></form><p class="muted security-note">Five incorrect attempts temporarily lock the PIN for 15 minutes. Cardspace stores only a one-way password hash.</p></div>
+            <div class="device-sessions">
+              <div class="section-heading"><div><h3>Signed-in devices</h3><p class="muted">Review active sessions and revoke access from devices you no longer use.</p></div><button id="sessions-refresh" class="secondary" type="button">Refresh</button></div>
+              <div id="wallet-sessions" class="sessions-list"><p class="empty-state">Loading signed-in devices…</p></div>
+            </div>
             <div class="security-status"><div><strong>Two-step verification</strong><p id="mfa-status" class="muted">Checking account security…</p></div><span id="mfa-status-pill" class="role-pill">—</span></div>
             <button id="mfa-setup-button" class="primary" type="button">Set up authenticator</button>
             <div id="mfa-setup-details" hidden>
@@ -241,6 +256,11 @@
             <article class="admin-panel"><h3>Approval requests</h3><p class="muted">Review requests that exceed configured limits.</p><div class="table-wrap"><table><thead><tr><th>Request</th><th>Amount</th><th>Status</th><th>Decision</th></tr></thead><tbody id="admin-approvals"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
             <article class="admin-panel"><h3>Risk alerts</h3><p class="muted">Review high-value requests and other flagged activity.</p><div class="table-wrap"><table><thead><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Action</th></tr></thead><tbody id="admin-risks"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
             <article class="admin-panel wide"><h3>Security activity</h3><p class="muted">Recent successful and failed sign-in attempts.</p><div class="table-wrap"><table><thead><tr><th>Event</th><th>Email</th><th>IP address</th><th>Date</th></tr></thead><tbody id="admin-security-events"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel"><h3>Wallet risk activity</h3><p class="muted">Velocity and high-value transfer signals for review.</p><div class="table-wrap"><table><thead><tr><th>Account</th><th>Signal</th><th>Severity</th><th>Date</th></tr></thead><tbody id="admin-wallet-risks"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel"><h3>Wallet disputes</h3><p class="muted">Investigate reported transfer problems.</p><div class="table-wrap"><table><thead><tr><th>Account / reference</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead><tbody id="admin-wallet-disputes"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel"><h3>Wallet ledger reconciliation</h3><p class="muted">Check that each posted transfer has two equal-and-opposite ledger entries.</p><p id="admin-wallet-reconciliation" class="muted">Checking ledger…</p><button id="admin-wallet-reconcile" class="secondary" type="button">Run reconciliation</button></article>
+            <article class="admin-panel"><h3>Freeze or unfreeze a wallet</h3><p class="muted">Use a user ID to suspend outgoing and incoming wallet transfers.</p><form id="admin-wallet-freeze-form" class="admin-form"><label>User ID<input id="admin-wallet-user-id" type="number" min="1" required></label><label>Action<select id="admin-wallet-freeze-action"><option value="freeze">Freeze wallet</option><option value="unfreeze">Unfreeze wallet</option></select></label><button class="primary" type="submit">Apply wallet control</button></form></article>
+            <article class="admin-panel"><h3>Set wallet limits</h3><p class="muted">KES limits per transfer, per day and per week.</p><form id="admin-wallet-limit-form" class="admin-form"><label>User ID<input id="admin-wallet-limit-user" type="number" min="1" required></label><label>Per transfer<input id="admin-wallet-limit-transfer" type="number" min="1" max="70000" required value="70000"></label><label>Daily limit<input id="admin-wallet-limit-daily" type="number" min="1" required value="150000"></label><label>Weekly limit<input id="admin-wallet-limit-weekly" type="number" min="1" required value="500000"></label><button class="primary" type="submit">Save wallet limits</button></form></article>
             <article class="admin-panel wide"><h3>Audit trail</h3><p class="muted">Recent administrative and account activity.</p><div class="table-wrap"><table><thead><tr><th>Action</th><th>Entity</th><th>Actor</th><th>IP address</th><th>Date</th></tr></thead><tbody id="admin-audit"><tr><td colspan="5" class="empty-state">Loading…</td></tr></tbody></table></div></article>
           </div>
         </section>
