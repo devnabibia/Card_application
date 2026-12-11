@@ -120,8 +120,6 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if err := migrateWallet(ctx, db); err != nil { t.Fatalf("migrate wallet: %v", err) }
 	if err := migratePaymentIdentity(ctx, db); err != nil { t.Fatalf("migrate payment identity: %v", err) }
 	if err := migrateHardening(ctx, db); err != nil { t.Fatalf("migrate hardening: %v", err) }
-	if err := migrateWallet(ctx, db); err != nil { t.Fatalf("migrate wallet database: %v", err) }
-	if err := migratePaymentIdentity(ctx, db); err != nil { t.Fatalf("migrate wallet identity database: %v", err) }
 
 	a := &app{db: db, jwtKey: []byte(strings.Repeat("integration-secret-", 2))}
 	mux := http.NewServeMux()
