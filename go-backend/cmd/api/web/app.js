@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null, notifications: [], unreadNotifications: 0, hasWalletPIN: false, walletLimits: null, walletDisputes: [], walletSessions: [] };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null, notifications: [], unreadNotifications: 0, hasWalletPIN: false, walletLimits: null, walletDisputes: [], walletSessions: [], securityActivity: [] };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -27,10 +27,10 @@ function authMode() {
   $("auth-mfa-code").required = state.mfaChallenge;
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile, pinStatus, notifications, walletLimits, walletDisputes, walletSessions] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile"), api("/api/v1/wallet/pin"), api("/api/v1/notifications"), api("/api/v1/wallet/limits"), api("/api/v1/wallet/disputes"), api("/api/v1/wallet/sessions")
+  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile, pinStatus, notifications, walletLimits, walletDisputes, walletSessions, securityActivity] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile"), api("/api/v1/wallet/pin"), api("/api/v1/notifications"), api("/api/v1/wallet/limits"), api("/api/v1/wallet/disputes"), api("/api/v1/wallet/sessions"), api("/api/v1/auth/activity")
   ]);
-  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile; state.walletLimits = walletLimits; state.walletDisputes = walletDisputes; state.walletSessions = walletSessions; state.hasWalletPIN = Boolean(pinStatus.has_pin); state.notifications = notifications.items || []; state.unreadNotifications = notifications.unread_count || 0;
+  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile; state.walletLimits = walletLimits; state.walletDisputes = walletDisputes; state.walletSessions = walletSessions; state.securityActivity = securityActivity; state.hasWalletPIN = Boolean(pinStatus.has_pin); state.notifications = notifications.items || []; state.unreadNotifications = notifications.unread_count || 0;
   $("wallet-username").value = walletProfile.username || "";
   $("wallet-phone").value = walletProfile.phone_number || "";
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
@@ -39,7 +39,7 @@ async function loadDashboard() {
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report); renderWallet(wallet, walletHistory); renderWalletLimits(walletLimits); renderWalletDisputes(walletDisputes); renderWalletSessions(walletSessions); renderNotifications(); updatePINStatus();
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report); renderWallet(wallet, walletHistory); renderWalletLimits(walletLimits); renderWalletDisputes(walletDisputes); renderWalletSessions(walletSessions); renderSecurityActivity(securityActivity); renderNotifications(); updatePINStatus();
   $("mfa-status").textContent = user.mfa_enabled ? "Authenticator verification is active for this account." : "Authenticator verification is currently off.";
   $("mfa-status-pill").textContent = user.mfa_enabled ? "ENABLED" : "DISABLED";
   $("mfa-setup-button").hidden = Boolean(user.mfa_enabled);
@@ -69,6 +69,13 @@ function renderWalletLimits(limits) {
 }
 function renderWalletDisputes(rows) {
   $("wallet-disputes").innerHTML = rows.length ? rows.map(d => `<tr><td>${safe(d.reference)}</td><td>${safe(d.reason.replaceAll("_"," "))}</td><td><span class="role-pill">${safe(d.status)}</span></td><td>${safe(date(d.created_at))}</td><td>${safe(d.admin_note || "—")}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-state">No disputes submitted.</td></tr>';
+}
+function renderSecurityActivity(rows) {
+  const labels = { LOGIN_SUCCESS:"Successful sign-in", LOGIN_FAILED:"Unsuccessful sign-in", LOGIN_MFA_FAILED:"Failed authenticator check", PASSWORD_CHANGED:"Password changed" };
+  $("security-activity-list").innerHTML = rows.length ? rows.map(item => {
+    const failed = item.event_type === "LOGIN_FAILED" || item.event_type === "LOGIN_MFA_FAILED";
+    return `<article class="session-item"><div><strong>${safe(labels[item.event_type] || item.event_type.replaceAll("_"," "))}</strong><small>${safe(item.ip_address || "IP unavailable")} · ${safe(date(item.created_at))}</small></div><span class="role-pill">${failed ? "REVIEW" : "RECORDED"}</span></article>`;
+  }).join("") : '<p class="empty-state">No sign-in activity has been recorded yet.</p>';
 }
 function renderWalletSessions(rows) {
   $("wallet-sessions").innerHTML = rows.length ? rows.map(session => `<article class="session-item"><div><strong>${safe(session.user_agent || "Unknown device")}</strong><small>${safe(session.ip_address)} · Last active ${safe(date(session.last_seen_at))}</small><span class="role-pill">${session.current ? "THIS DEVICE" : session.revoked ? "REVOKED" : "ACTIVE"}</span></div>${session.revoked ? "" : session.current ? "<span class=\"role-pill\">Manage with sign out</span>" : `<button class="mini-action reject" type="button" data-session-revoke="${safe(session.id)}">Revoke</button>`}</article>`).join("") : '<p class="empty-state">No device sessions recorded yet. Sign in again after this update to register this device.</p>';
@@ -478,6 +485,25 @@ $("auth-form").addEventListener("submit", async (event) => {
     state.token = result.access_token; sessionStorage.setItem("cardspace_token", state.token); showApp(); await refresh();
   } catch (error) { notice(error.message, "auth-notice"); }
   finally { $("auth-submit").disabled = false; }
+});
+$("change-password-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const currentPassword = $("change-current-password").value;
+  const newPassword = $("change-new-password").value;
+  if (newPassword !== $("change-confirm-password").value) { notice("The new passwords do not match."); return; }
+  const button = $("change-password-button"); button.disabled = true;
+  try {
+    const result = await api("/api/v1/auth/password/change", {method:"POST",body:JSON.stringify({current_password:currentPassword,new_password:newPassword})});
+    state.token = ""; sessionStorage.removeItem("cardspace_token"); state.mfaChallenge = false;
+    $("change-password-form").reset(); showAuth(); authMode();
+    $("auth-email").value = $("profile-email").textContent || "";
+    notice(result.message || "Password changed. Sign in again.", "auth-notice");
+  } catch (error) { notice(error.message); }
+  finally { button.disabled = false; }
+});
+$("security-activity-refresh").addEventListener("click", async () => {
+  try { const rows = await api("/api/v1/auth/activity"); state.securityActivity = rows; renderSecurityActivity(rows); notice("Account security activity refreshed."); }
+  catch (error) { notice(error.message); }
 });
 $("sign-out").addEventListener("click", signOut);
 $("refresh").addEventListener("click", refresh);
