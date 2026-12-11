@@ -287,3 +287,34 @@ func (a *app) listRiskAlerts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next(){var v item;if err:=rows.Scan(&v.ID,&v.UserID,&v.CardID,&v.ApprovalID,&v.AlertType,&v.Severity,&v.Message,&v.Status,&v.CreatedAt);err!=nil{writeError(w,500,"could not read risk alerts");return};out=append(out,v)}
 	if err:=rows.Err();err!=nil{writeError(w,500,"could not finish risk alerts");return};writeJSON(w,200,out)
 }
+
+func (a *app) listSecurityEvents(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id,email,ip_address,event_type,created_at FROM security_events ORDER BY id DESC LIMIT 100")
+	if err != nil { writeError(w, 500, "could not load security events"); return }
+	defer rows.Close()
+	type event struct { ID int64 `json:"id"`; Email string `json:"email"`; IPAddress string `json:"ip_address"`; EventType string `json:"event_type"`; CreatedAt time.Time `json:"created_at"` }
+	out := []event{}
+	for rows.Next() { var item event; if err := rows.Scan(&item.ID,&item.Email,&item.IPAddress,&item.EventType,&item.CreatedAt); err != nil { writeError(w,500,"could not read security events"); return }; out=append(out,item) }
+	if err := rows.Err(); err != nil { writeError(w,500,"could not finish reading security events"); return }
+	writeJSON(w,200,out)
+}
+
+func (a *app) adminMetrics(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	metrics := map[string]any{"status":"healthy"}
+	queries := []struct { key, query string }{
+		{"registered_users","SELECT COUNT(*) FROM users"},
+		{"cards","SELECT COUNT(*) FROM cards"},
+		{"transactions","SELECT COUNT(*) FROM transactions"},
+		{"pending_approvals","SELECT COUNT(*) FROM approval_requests WHERE status='PENDING'"},
+		{"open_risk_alerts","SELECT COUNT(*) FROM risk_alerts WHERE status='OPEN'"},
+	}
+	for _, item := range queries { var count int64; if err := a.db.QueryRowContext(ctx,item.query).Scan(&count); err != nil { writeError(w,503,"could not collect platform metrics"); return }; metrics[item.key]=count }
+	if err := a.db.PingContext(ctx); err != nil { metrics["status"]="degraded"; writeError(w,503,"database health check failed"); return }
+	metrics["database"]="connected"
+	metrics["database_check_ms"]=time.Since(started).Milliseconds()
+	metrics["observed_at"]=time.Now().UTC()
+	writeJSON(w,200,metrics)
+}
