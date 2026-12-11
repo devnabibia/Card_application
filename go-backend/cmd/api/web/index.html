@@ -90,7 +90,7 @@
           <div class="wallet-grid">
             <article class="wallet-balance"><span>AVAILABLE BALANCE</span><strong id="wallet-balance">KES 0</strong><small>Kenyan shillings · Internal Cardspace balance</small></article>
             <article class="admin-panel wallet-send"><h3>Send money</h3><form id="wallet-send-form" class="inline-form wallet-form">
-              <label>Recipient email<input id="wallet-recipient" type="email" autocomplete="off" maxlength="190" placeholder="recipient@example.com" required></label>
+              <label>Recipient email, username or phone<input id="wallet-recipient" type="text" autocomplete="off" maxlength="190" placeholder="@username, 0712345678 or email" required></label>
               <label>Amount (KES)<input id="wallet-amount" type="number" min="1" max="70000" step="1" placeholder="e.g. 500" required></label>
               <label>Note (optional)<input id="wallet-memo" type="text" maxlength="140" placeholder="What is this for?"></label>
               <button id="wallet-send-button" class="primary" type="submit">Send money</button>
@@ -113,10 +113,6 @@
                 <label>Username<input id="wallet-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" placeholder="e.g. dennis_01"></label>
                 <label>Phone number<input id="wallet-phone" type="tel" placeholder="0712345678 or 254712345678"></label>
                 <button class="primary" type="submit">Save payment details</button>
-              </form>
-              <form id="wallet-recipient-lookup" class="inline-form wallet-form">
-                <label>Find a recipient by username or phone<input id="wallet-recipient-identifier" type="text" placeholder="@username or 0712345678" required></label>
-                <button class="secondary" type="submit">Find recipient</button>
               </form>
             </article>
             <article class="admin-panel">
