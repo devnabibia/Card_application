@@ -25,17 +25,17 @@ function authMode() {
   $("auth-password").setAttribute("minlength", state.register ? "8" : "1");
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions")
+  const [user, cards, summary, transactions, approvals] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals")
   ]);
-  state.user = user; state.cards = cards; state.transactions = transactions;
+  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals;
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
   const hour = new Date().getHours(); $("greeting").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}`;
   $("active-count").textContent = summary.active_card_count ?? 0;
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions();
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals);
   const isAdmin = user.role === "ADMIN";
   $("admin-nav").hidden = !isAdmin;
   $("admin").hidden = !isAdmin;
@@ -55,6 +55,10 @@ function renderCards() {
 function renderTransactions(rows) {
   const cards = new Map(state.cards.map(card => [card.id, card.label]));
   $("transactions-list").innerHTML = rows.length ? rows.map(tx => `<tr><td>${safe(tx.description)}</td><td>${safe(cards.get(tx.card_id) || "Card")}</td><td>${safe(date(tx.date_created))}</td><td class="amount-cell">${money(tx.amount)}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No transactions found.</td></tr>';
+}
+function renderMyApprovals(rows) {
+  const cards = new Map(state.cards.map(card => [card.id, card.label]));
+  $("my-approvals").innerHTML = rows.length ? rows.map(item => `<tr><td>${safe(item.description)}</td><td>${safe(cards.get(item.card_id) || "Card")}</td><td>${money(item.amount)}</td><td><span class="role-pill">${safe(item.status)}</span></td><td>${safe(item.review_note || "—")}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-state">No approval requests yet.</td></tr>';
 }
 function renderTransactionCardOptions() {
   const active = state.cards.filter(card => card.status === "ACTIVE");
@@ -87,6 +91,7 @@ $("auth-form").addEventListener("submit", async (event) => {
 });
 $("sign-out").addEventListener("click", signOut);
 $("refresh").addEventListener("click", refresh);
+$("approval-refresh").addEventListener("click", async () => { try { const rows = await api("/api/v1/approvals"); state.approvals = rows; renderMyApprovals(rows); notice("Approval requests refreshed."); } catch (error) { notice(error.message); } });
 $("show-card-form").addEventListener("click", () => { $("card-form").hidden = false; $("card-label").focus(); });
 $("cancel-card").addEventListener("click", () => { $("card-form").reset(); $("card-form").hidden = true; });
 $("card-form").addEventListener("submit", async (event) => {
@@ -109,8 +114,9 @@ $("cancel-transaction").addEventListener("click", () => { $("transaction-form").
 $("transaction-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    await api("/api/v1/transactions", { method:"POST", body:JSON.stringify({ card_id:Number($("transaction-card").value), amount:Number($("transaction-amount").value), description:$("transaction-description").value.trim() }) });
-    $("transaction-form").reset(); $("transaction-form").hidden = true; notice("Transaction recorded."); await refresh();
+    const result = await api("/api/v1/transactions", { method:"POST", body:JSON.stringify({ card_id:Number($("transaction-card").value), amount:Number($("transaction-amount").value), description:$("transaction-description").value.trim() }) });
+    $("transaction-form").reset(); $("transaction-form").hidden = true;
+    notice(result?.status === "PENDING" ? "Spending limit reached. Your request was sent for administrator approval." : "Transaction recorded."); await refresh();
   } catch(error) { notice(error.message); }
 });
 $("transaction-search").addEventListener("input", () => {
