@@ -143,3 +143,7 @@ When `PAYFLOW_SERVICE_SECRET` is configured, PayFlow is the customer identity pr
 - The private bridge endpoint is `POST /internal/v1/payflow/dashboard`. It must only be called by the PayFlow backend over HTTPS with the service secret.
 
 PayFlow and Cardspace continue to use separate databases and ledgers. This identity bridge does not make Cardspace wallet balances part of PayFlow's merchant balance and does not create real card-network or bank connectivity.
+
+### PayFlow identity environment
+
+Add `PAYFLOW_SERVICE_SECRET` to the Cardspace API environment when enabling the PayFlow bridge. It must match `CARDSPACE_SERVICE_SECRET` on the PayFlow API service and contain at least 32 random characters. Use a server secret store only; do not place it in the embedded browser app or commit the production value.
