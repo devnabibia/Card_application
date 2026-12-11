@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: go-backend/go.sum
 
       - name: Resolve module checksums
-        run: go mod download
+        run: go mod tidy
 
       - name: Run tests
         run: go test ./...
