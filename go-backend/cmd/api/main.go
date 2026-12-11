@@ -40,6 +40,7 @@ type app struct {
 	jwtKey []byte
 	authLimiter *rateLimiter
 	payflowSecret string
+	customerHandler http.Handler
 }
 
 type claims struct {
@@ -105,6 +106,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
 	mux.HandleFunc("POST /internal/v1/payflow/dashboard", a.payflowDashboard)
+	mux.HandleFunc("POST /internal/v1/payflow/proxy", a.payflowProxy)
 	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
 	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
 	mux.Handle("POST /api/v1/auth/logout", a.auth(http.HandlerFunc(a.logout)))
@@ -167,6 +169,8 @@ func main() {
 	mux.Handle("GET /api/v1/admin/wallet/reconciliation", a.adminOnly(http.HandlerFunc(a.walletReconciliation)))
 	mux.Handle("POST /api/v1/admin/wallet/transfers/{id}/reverse", a.adminOnly(http.HandlerFunc(a.reverseWalletTransfer)))
 	mux.Handle("PUT /api/v1/admin/risk-alerts/{id}", a.adminOnly(http.HandlerFunc(a.updateRiskAlert)))
+
+	a.customerHandler = mux
 
 	webFS, err := fs.Sub(webFiles, "web")
 	if err != nil { log.Fatalf("load web interface: %v", err) }
