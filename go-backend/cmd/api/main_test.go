@@ -47,6 +47,23 @@ func TestValidTransactionPIN(t *testing.T) {
 	}
 }
 
+func TestValidWalletLimits(t *testing.T) {
+	valid := [][3]int64{{70000,150000,500000},{1,1,1},{5000,10000,20000}}
+	for _, limits := range valid {
+		if !validWalletLimits(limits[0],limits[1],limits[2]) { t.Errorf("expected limits %v to be valid",limits) }
+	}
+	invalid := [][3]int64{{0,100,200},{70001,100000,200000},{5000,4000,10000},{5000,10000,9999},{1,1,50000001}}
+	for _, limits := range invalid {
+		if validWalletLimits(limits[0],limits[1],limits[2]) { t.Errorf("expected limits %v to be invalid",limits) }
+	}
+}
+
+func TestWalletRiskSignal(t *testing.T) {
+	if kind,severity:=walletRiskSignal(50000,1); kind!="HIGH_VALUE_TRANSFER" || severity!="MEDIUM" { t.Fatalf("unexpected high-value signal: %s %s",kind,severity) }
+	if kind,severity:=walletRiskSignal(100,5); kind!="TRANSFER_VELOCITY" || severity!="HIGH" { t.Fatalf("unexpected velocity signal: %s %s",kind,severity) }
+	if kind,severity:=walletRiskSignal(100,2); kind!="" || severity!="" { t.Fatalf("unexpected signal for ordinary transfer: %s %s",kind,severity) }
+}
+
 func TestSummaryCacheKeyIsUserScoped(t *testing.T) {
     if got, want := summaryCacheKey(42), "summary:42"; got != want { t.Fatalf("got %q, want %q", got, want) }
     if summaryCacheKey(42) == summaryCacheKey(43) { t.Fatal("different users must not share summary cache entries") }
