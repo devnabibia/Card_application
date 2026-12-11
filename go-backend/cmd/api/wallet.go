@@ -246,12 +246,14 @@ func (a *app) writeWalletTransfer(w http.ResponseWriter, r *http.Request, transf
 	err := a.db.QueryRowContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN t.sender_account_id=viewer.id THEN 'SENT' ELSE 'RECEIVED' END,
 		t.amount,t.currency,
-		CASE WHEN t.sender_account_id=viewer.id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
+		CASE WHEN t.sender_account_id=viewer.id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient_user.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender_user.email) END,
 		t.memo,t.status,t.created_at
 		FROM wallet_transfers t
 		JOIN wallet_accounts viewer ON (viewer.id=t.sender_account_id OR viewer.id=t.recipient_account_id) AND viewer.user_id=?
 		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
+		JOIN users sender_user ON sender_user.id=sender.user_id
 		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		JOIN users recipient_user ON recipient_user.id=recipient.user_id
 		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
 		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
 		WHERE t.id=? LIMIT 1`, viewerID, transferID).Scan(&item.ID,&item.Reference,&item.Direction,&item.Amount,&item.Currency,&item.Counterparty,&item.Memo,&item.Status,&item.CreatedAt)
@@ -302,12 +304,14 @@ func (a *app) walletStatement(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
 		t.amount,t.currency,
-		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
+		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient_user.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender_user.email) END,
 		t.memo,t.status,t.created_at
 		FROM wallet_transfers t
 		JOIN wallet_accounts mine ON (mine.id=t.sender_account_id OR mine.id=t.recipient_account_id) AND mine.user_id=?
 		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
+		JOIN users sender_user ON sender_user.id=sender.user_id
 		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		JOIN users recipient_user ON recipient_user.id=recipient.user_id
 		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
 		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
 		WHERE t.status='POSTED' AND t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY)
@@ -330,12 +334,14 @@ func (a *app) walletHistory(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
 		t.amount,t.currency,
-		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
+		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient_user.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender_user.email) END,
 		t.memo,t.status,t.created_at
 		FROM wallet_transfers t
 		JOIN wallet_accounts mine ON (mine.id=t.sender_account_id OR mine.id=t.recipient_account_id) AND mine.user_id=?
 		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
+		JOIN users sender_user ON sender_user.id=sender.user_id
 		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		JOIN users recipient_user ON recipient_user.id=recipient.user_id
 		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
 		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
 		ORDER BY t.created_at DESC,t.id DESC LIMIT 100`, uid(r))
