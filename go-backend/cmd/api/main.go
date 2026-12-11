@@ -91,6 +91,7 @@ func main() {
 	key := os.Getenv("JWT_SECRET")
 	if len(key) < 32 { log.Fatal("JWT_SECRET must be set and contain at least 32 characters") }
 	a := &app{db:db, cache:cache, jwtKey:[]byte(key), authLimiter:newRateLimiter(12, 15*time.Minute)}
+	a.authLimiter.redis = cache
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
 	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
@@ -467,6 +468,7 @@ type rateLimiter struct {
 	buckets map[string]rateBucket
 	max int
 	window time.Duration
+	redis *redis.Client
 }
 func newRateLimiter(max int, window time.Duration) *rateLimiter {
 	return &rateLimiter{buckets: make(map[string]rateBucket), max: max, window: window}
@@ -475,6 +477,18 @@ func (l *rateLimiter) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.RemoteAddr
 		if host, _, err := net.SplitHostPort(key); err == nil { key = host }
+		if l.redis != nil {
+			const script = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]); end; return {n,redis.call('PTTL',KEYS[1])}"
+			result, err := l.redis.Eval(r.Context(), script, []string{"cardspace:auth-rate:" + key}, l.window.Milliseconds()).Result()
+			if err == nil {
+				if values, ok := result.([]interface{}); ok && len(values) == 2 {
+					count, _ := strconv.ParseInt(fmt.Sprint(values[0]), 10, 64)
+					ttl, _ := strconv.ParseInt(fmt.Sprint(values[1]), 10, 64)
+					if count > int64(l.max) { retry := int(ttl/1000)+1; w.Header().Set("Retry-After", strconv.Itoa(retry)); writeError(w, http.StatusTooManyRequests, "too many authentication attempts; try again later"); return }
+					next.ServeHTTP(w, r); return
+				}
+			}
+		}
 		now := time.Now()
 		l.mu.Lock()
 		bucket := l.buckets[key]
