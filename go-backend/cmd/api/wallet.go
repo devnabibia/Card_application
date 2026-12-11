@@ -107,15 +107,18 @@ func (a *app) walletBalance(w http.ResponseWriter, r *http.Request) {
 func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RecipientEmail string `json:"recipient_email"`
+		RecipientIdentifier string `json:"recipient_identifier"`
 		Amount int64 `json:"amount"`
 		Memo string `json:"memo"`
 	}
 	if !decode(w, r, &in) { return }
 	in.RecipientEmail = strings.ToLower(strings.TrimSpace(in.RecipientEmail))
+	in.RecipientIdentifier = strings.TrimSpace(in.RecipientIdentifier)
 	in.Memo = strings.TrimSpace(in.Memo)
-	parsed, emailErr := mail.ParseAddress(in.RecipientEmail)
-	if emailErr != nil || parsed.Address != in.RecipientEmail || len(in.RecipientEmail) > 190 {
-		writeError(w, 400, "a valid recipient email is required"); return
+	identifier := in.RecipientIdentifier
+	if identifier == "" { identifier = in.RecipientEmail }
+	if identifier == "" || len(identifier) > 190 {
+		writeError(w, 400, "a recipient email, username or registered phone number is required"); return
 	}
 	if in.Amount < 1 || in.Amount > 70000 {
 		writeError(w, 400, "amount must be between KES 1 and KES 70,000"); return
@@ -125,8 +128,27 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	if key == "" || len(key) > 100 { writeError(w, 400, "a unique Idempotency-Key header is required"); return }
 
 	var recipientUserID int64
-	if err := a.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=?", in.RecipientEmail).Scan(&recipientUserID); err != nil {
-		if err == sql.ErrNoRows { writeError(w, 404, "Cardspace recipient not found"); return }
+	var lookupErr error
+	if strings.Contains(identifier, "@") {
+		parsed, emailErr := mail.ParseAddress(identifier)
+		if emailErr != nil || parsed.Address != strings.ToLower(identifier) {
+			writeError(w, 400, "enter a valid email, username or registered phone number"); return
+		}
+		lookupErr = a.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=?", strings.ToLower(identifier)).Scan(&recipientUserID)
+	} else {
+		phone := normalizeKenyaPhone(identifier)
+		if kenyaPhonePattern.MatchString(phone) {
+			lookupErr = a.db.QueryRowContext(r.Context(), "SELECT user_id FROM wallet_profiles WHERE phone_number=?", phone).Scan(&recipientUserID)
+		} else {
+			username := strings.ToLower(strings.TrimPrefix(identifier, "@"))
+			if !usernamePattern.MatchString(username) {
+				writeError(w, 400, "enter a valid email, username or registered Kenyan phone number"); return
+			}
+			lookupErr = a.db.QueryRowContext(r.Context(), "SELECT user_id FROM wallet_profiles WHERE username=?", username).Scan(&recipientUserID)
+		}
+	}
+	if lookupErr != nil {
+		if lookupErr == sql.ErrNoRows { writeError(w, 404, "no Cardspace account matches that recipient"); return }
 		writeError(w, 500, "could not find recipient"); return
 	}
 	if recipientUserID == uid(r) { writeError(w, 400, "you cannot transfer money to your own wallet"); return }
