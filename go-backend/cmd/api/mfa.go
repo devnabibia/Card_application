@@ -27,6 +27,7 @@ func migrateMFA(ctx context.Context, db *sql.DB) error {
 	}{
 		{"mfa_enabled", "TINYINT(1) NOT NULL DEFAULT 0"},
 		{"mfa_secret_enc", "VARBINARY(512) NULL"},
+		{"mfa_last_used_step", "BIGINT NOT NULL DEFAULT 0"},
 	}
 	for _, column := range columns {
 		var count int
@@ -127,6 +128,36 @@ func verifyTOTP(secret, code string, at time.Time) bool {
 	return false
 }
 
+func (a *app) consumeTOTP(r *http.Request, secret, code string) bool {
+	code = strings.TrimSpace(code)
+	if len(code) != 6 {
+		return false
+	}
+	for _, digit := range code {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	currentStep := time.Now().UTC().Unix() / 30
+	for offset := int64(-1); offset <= 1; offset++ {
+		step := currentStep + offset
+		expected, err := totpCode(secret, time.Unix(step*30, 0).UTC())
+		if err != nil || !hmac.Equal([]byte(expected), []byte(code)) {
+			continue
+		}
+		result, err := a.db.ExecContext(r.Context(),
+			"UPDATE users SET mfa_last_used_step=? WHERE id=? AND mfa_last_used_step<?",
+			step, uid(r), step,
+		)
+		if err != nil {
+			return false
+		}
+		changed, err := result.RowsAffected()
+		return err == nil && changed == 1
+	}
+	return false
+}
+
 func (a *app) setupMFA(w http.ResponseWriter, r *http.Request) {
 	var email string
 	var enabled bool
@@ -180,7 +211,7 @@ func (a *app) enableMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret, err := a.decryptMFASecret(encrypted.String)
-	if err != nil || !verifyTOTP(secret, in.Code, time.Now().UTC()) {
+	if err != nil || !a.consumeTOTP(r, secret, in.Code) {
 		writeError(w, http.StatusUnauthorized, "authenticator code is invalid")
 		return
 	}
