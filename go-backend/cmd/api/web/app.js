@@ -380,6 +380,17 @@ $("wallet-stop-scan").addEventListener("click", stopWalletQRScanner);
 document.addEventListener("visibilitychange", () => { if (document.hidden) stopWalletQRScanner(); });
 $("wallet-statement-run").addEventListener("click", loadWalletStatement);
 $("wallet-statement-export").addEventListener("click", exportWalletStatementCSV);
+$("admin-wallet-reversal-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const id = $("admin-wallet-reversal-id").value;
+  if (!confirm("Reverse this posted transfer? This creates an audited compensating transfer. It cannot be undone automatically, and the recipient must still have enough funds.")) return;
+  try {
+    const result = await api(`/api/v1/admin/wallet/transfers/${id}/reverse`, {method:"POST"});
+    $("admin-wallet-reversal-form").reset();
+    await loadAdminDashboard();
+    notice(`Transfer reversed. New reference: ${result.reversal_reference}`);
+  } catch (error) { notice(error.message); }
+});
 $("admin-wallet-reconcile").addEventListener("click", async () => { try { const result=await api("/api/v1/admin/wallet/reconciliation"); $("admin-wallet-reconciliation").textContent = result.status === "BALANCED" ? `Balanced: ${result.posted_transfers} posted transfers and ${result.ledger_entries} ledger entries.` : `Attention: ${result.issue_count} ledger inconsistencies found.`; } catch(error) { notice(error.message); } });
 $("admin-wallet-freeze-form").addEventListener("submit", async event => { event.preventDefault(); const id=$("admin-wallet-user-id").value; const action=$("admin-wallet-freeze-action").value; try { await api(`/api/v1/admin/wallets/${id}/${action}`,{method:"PUT"}); notice(action === "freeze" ? "Wallet frozen." : "Wallet unfrozen."); } catch(error) { notice(error.message); } });
 $("admin-wallet-limit-form").addEventListener("submit", async event => { event.preventDefault(); const id=$("admin-wallet-limit-user").value; try { await api(`/api/v1/admin/wallets/${id}/limits`,{method:"PUT",body:JSON.stringify({per_transfer_limit:Number($("admin-wallet-limit-transfer").value),daily_limit:Number($("admin-wallet-limit-daily").value),weekly_limit:Number($("admin-wallet-limit-weekly").value)})}); notice("Wallet limits updated."); } catch(error) { notice(error.message); } });
