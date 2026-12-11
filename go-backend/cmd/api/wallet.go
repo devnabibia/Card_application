@@ -248,12 +248,16 @@ func (a *app) walletStatement(w http.ResponseWriter, r *http.Request) {
 	if err != nil { writeError(w, 400, "to must use YYYY-MM-DD"); return }
 	if end.Before(start) { writeError(w, 400, "to must be on or after from"); return }
 	if end.Sub(start) > 366*24*time.Hour { writeError(w, 400, "statement range cannot exceed 366 days"); return }
-	accountID, err := a.ensureWallet(r.Context(), a.db, uid(r))
+	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil { writeError(w, 500, "could not prepare wallet statement"); return }
+	defer tx.Rollback()
+	accountID, err := a.ensureWallet(r.Context(), tx, uid(r))
+	if err != nil { writeError(w, 500, "could not prepare wallet statement"); return }
+	if err := tx.Commit(); err != nil { writeError(w, 500, "could not prepare wallet statement"); return }
 	var out walletStatement
 	out.From, out.To = from, to
 	if err := a.db.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries e
-		JOIN wallet_transfers t ON t.id=e.transfer_id WHERE e.account_id=? AND t.created_at < ?`, accountID, start).Scan(&out.OpeningBalance); err != nil {
+		JOIN wallet_transfers t ON t.id=e.transfer_id WHERE e.account_id=? AND t.status='POSTED' AND t.created_at < ?`, accountID, start).Scan(&out.OpeningBalance); err != nil {
 		writeError(w, 500, "could not calculate opening balance"); return
 	}
 	if err := a.db.QueryRowContext(r.Context(), `SELECT
