@@ -87,6 +87,7 @@ func main() {
 	if err = migrateControls(ctx, db); err != nil { log.Fatalf("controls migration: %v", err) }
 	if err = migrateMFA(ctx, db); err != nil { log.Fatalf("MFA migration: %v", err) }
 	if err = migrateWallet(ctx, db); err != nil { log.Fatalf("wallet migration: %v", err) }
+	if err = migratePaymentIdentity(ctx, db); err != nil { log.Fatalf("wallet identity migration: %v", err) }
 
 	cache := redis.NewClient(&redis.Options{Addr:env("REDIS_ADDRESS","127.0.0.1:6379"), Password:os.Getenv("REDIS_PASSWORD")})
 	if err := cache.Ping(ctx).Err(); err != nil { log.Printf("Redis unavailable; continuing without cache: %v", err); cache = nil }
@@ -107,6 +108,11 @@ func main() {
 	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
 	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
 	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
+	mux.Handle("GET /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
+	mux.Handle("PUT /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
+	mux.Handle("POST /api/v1/wallet/recipients/resolve", a.auth(http.HandlerFunc(a.resolveWalletRecipient)))
+	mux.Handle("POST /api/v1/wallet/mpesa/deposits", a.auth(http.HandlerFunc(a.mpesaUnavailable)))
+	mux.Handle("POST /api/v1/wallet/mpesa/withdrawals", a.auth(http.HandlerFunc(a.mpesaUnavailable)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
 	mux.Handle("GET /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.getCard)))
