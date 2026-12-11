@@ -93,21 +93,25 @@ async function loadWalletStatement() {
 function exportWalletStatementCSV() {
   const statement = state.walletStatement;
   if (!statement) return;
-  const quote = value => '"' + String(value ?? "").replace(/"/g, '""') + '"';
+  const quoteText = value => {
+    let text = String(value ?? "");
+    if (/^[\\t\\r ]*[=+@-]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  };
   const lines = [
-    ["Cardspace wallet statement", statement.from + " to " + statement.to],
-    ["Opening balance (KES)", statement.opening_balance],
-    ["Total sent (KES)", statement.total_sent],
-    ["Total received (KES)", statement.total_received],
-    ["Closing balance (KES)", statement.closing_balance],
+    [quoteText("Cardspace wallet statement"), quoteText(statement.from + " to " + statement.to)],
+    [quoteText("Opening balance (KES)"), statement.opening_balance],
+    [quoteText("Total sent (KES)"), statement.total_sent],
+    [quoteText("Total received (KES)"), statement.total_received],
+    [quoteText("Closing balance (KES)"), statement.closing_balance],
     [],
-    ["Date","Reference","Direction","Other account","Memo","Amount (KES)","Status"]
+    ["Date","Reference","Direction","Other account","Memo","Amount (KES)","Status"].map(quoteText)
   ];
   for (const item of statement.transactions) {
     const signed = item.direction === "SENT" ? -Number(item.amount) : Number(item.amount);
-    lines.push([item.created_at,item.reference,item.direction,item.counterparty,item.memo,signed,item.status]);
+    lines.push([item.created_at,item.reference,item.direction,item.counterparty,item.memo].map(quoteText).concat([signed,quoteText(item.status)]));
   }
-  const csv = "\\uFEFF" + lines.map(row => row.map(quote).join(",")).join("\\r\\n");
+  const csv = "\\uFEFF" + lines.map(row => row.join(",")).join("\\r\\n");
   const blob = new Blob([csv], {type:"text/csv;charset=utf-8"});
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
