@@ -60,6 +60,71 @@ async function refreshWallet() {
   const [wallet, rows] = await Promise.all([api("/api/v1/wallet"), api("/api/v1/wallet/transfers")]);
   state.wallet = wallet; state.walletHistory = rows; renderWallet(wallet, rows);
 }
+
+function cardspacePaymentPayload(email) {
+  return `cardspace://pay?recipient=${encodeURIComponent(email)}`;
+}
+function showMyPaymentQR() {
+  if (!state.user?.email) { notice("Your account details are not ready yet."); return; }
+  const display = $("wallet-qr-display");
+  display.hidden = false;
+  $("wallet-qr-email").textContent = state.user.email;
+  const target = $("wallet-qr-code");
+  target.innerHTML = "";
+  if (typeof QRCode !== "function") {
+    target.textContent = "QR generator unavailable. Refresh the page and try again.";
+    notice("Could not load the QR generator. Check your internet connection and retry.");
+    return;
+  }
+  new QRCode(target, { text:cardspacePaymentPayload(state.user.email), width:220, height:220, correctLevel:QRCode.CorrectLevel.M });
+}
+function stopWalletQRScanner() {
+  if (state.walletQRStream) state.walletQRStream.getTracks().forEach(track => track.stop());
+  state.walletQRStream = null;
+  $("wallet-qr-video").srcObject = null;
+  $("wallet-qr-scanner").hidden = true;
+}
+function applyScannedPaymentQR(rawValue) {
+  try {
+    const parsed = new URL(rawValue);
+    if (parsed.protocol !== "cardspace:" || parsed.hostname !== "pay") throw new Error("not a Cardspace payment QR");
+    const recipient = (parsed.searchParams.get("recipient") || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) throw new Error("invalid recipient");
+    $("wallet-recipient").value = recipient;
+    stopWalletQRScanner();
+    $("wallet-amount").focus();
+    $("wallet-amount").scrollIntoView({ behavior:"smooth", block:"center" });
+    notice(`Recipient loaded: ${recipient}. Enter the amount and review it before sending.`);
+  } catch (error) {
+    notice("That QR code is not a valid Cardspace payment code. Scan a Cardspace user's QR.");
+  }
+}
+async function startWalletQRScanner() {
+  if (!("BarcodeDetector" in window) || !navigator.mediaDevices?.getUserMedia) {
+    notice("QR camera scanning is not supported in this browser. Use your phone camera to read the Cardspace QR, then enter the displayed email in Recipient email.");
+    return;
+  }
+  try {
+    const detector = new BarcodeDetector({ formats:["qr_code"] });
+    state.walletQRStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:"environment" } }, audio:false });
+    const video = $("wallet-qr-video");
+    video.srcObject = state.walletQRStream;
+    $("wallet-qr-scanner").hidden = false;
+    await video.play();
+    const scanFrame = async () => {
+      if (!state.walletQRStream) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes.length) { applyScannedPaymentQR(codes[0].rawValue); return; }
+      } catch (error) { console.warn("QR scan frame failed:", error); }
+      if (state.walletQRStream) requestAnimationFrame(scanFrame);
+    };
+    requestAnimationFrame(scanFrame);
+  } catch (error) {
+    stopWalletQRScanner();
+    notice("Camera access failed. Allow camera permission and try again.");
+  }
+}
 function renderSpendingTrend(rows) {
   const container = $("spending-trend");
   const total = rows.reduce((sum, item) => sum + Number(item.amount || 0), 0);
@@ -211,6 +276,10 @@ async function loadAdminDashboard() {
 }
 
 async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; state.mfaChallenge = false; showAuth(); authMode(); } }
+$("wallet-show-qr").addEventListener("click", showMyPaymentQR);
+$("wallet-scan-qr").addEventListener("click", startWalletQRScanner);
+$("wallet-stop-scan").addEventListener("click", stopWalletQRScanner);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopWalletQRScanner(); });
 $("wallet-refresh").addEventListener("click", async () => {
   try { await refreshWallet(); notice("Wallet refreshed."); }
   catch (error) { notice(error.message); }

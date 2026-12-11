@@ -96,6 +96,15 @@
               <button id="wallet-send-button" class="primary" type="submit">Send money</button>
             </form><p class="muted security-note">Transfers are internal Cardspace ledger entries only. This does not deposit to or withdraw from M-Pesa or a bank.</p></article>
           </div>
+          <div class="wallet-qr-grid">
+            <article class="admin-panel wallet-qr-panel">
+              <div><h3>My payment QR</h3><p class="muted">Let another Cardspace user scan this code to pay you.</p></div>
+              <div class="wallet-qr-actions"><button id="wallet-show-qr" class="secondary" type="button">Show my QR</button><button id="wallet-scan-qr" class="primary" type="button">Scan to pay</button></div>
+              <div id="wallet-qr-display" class="wallet-qr-display" hidden><div id="wallet-qr-code" aria-label="Your Cardspace payment QR code"></div><strong id="wallet-qr-email"></strong><small>Cardspace internal wallet only</small></div>
+              <div id="wallet-qr-scanner" class="wallet-qr-scanner" hidden><video id="wallet-qr-video" playsinline muted></video><button id="wallet-stop-scan" class="secondary" type="button">Stop camera</button></div>
+              <p class="muted security-note">QR codes identify your Cardspace account. Review the recipient and amount before confirming a payment.</p>
+            </article>
+          </div>
           <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers.</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th></tr></thead><tbody id="wallet-history"><tr><td colspan="6" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
         </section>
@@ -207,6 +216,7 @@
       </div>
     </section>
   </main>
-  <script src="/app.js?v=20261211-wallet" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <script src="/app.js?v=20261211-qr-payments" defer></script>
 </body>
 </html>
