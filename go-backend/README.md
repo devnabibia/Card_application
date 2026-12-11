@@ -62,6 +62,21 @@ When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port 
 
 The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description and date search, CSV export, date-range spending reports with card/day breakdowns, optional authenticator-based two-step verification, and an administrator dashboard for user roles, spending limits, approvals, risk alerts, security events, and audit history. The admin dashboard is visible only to accounts with the `ADMIN` role. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
 
+## Encrypted automated database backups
+
+The repository includes a GitHub Actions workflow at `.github/workflows/database-backup.yml`. It runs daily at 02:30 UTC and can also be started manually from the Actions tab. Backups are compressed, encrypted with GPG AES-256, and uploaded as private workflow artifacts with a 30-day retention period.
+
+Configure these repository Actions secrets before enabling the workflow:
+
+- `CARDSPACE_DB_HOST`
+- `CARDSPACE_DB_PORT` (optional; defaults to 3306)
+- `CARDSPACE_DB_NAME`
+- `CARDSPACE_DB_USER`
+- `CARDSPACE_DB_PASSWORD`
+- `CARDSPACE_BACKUP_PASSPHRASE` (use a long, unique passphrase and store it separately; it is required to restore backups)
+
+The workflow does not print database credentials or the backup passphrase. Keep the repository access-restricted because workflow artifacts contain production data, even though the dump itself is encrypted. A restore drill is still required before treating these backups as a recovery guarantee. Railway-native scheduled backups are unavailable on the current workspace plan, so this workflow is the alternative.
+
 ## Migrating existing data
 
 Read [MIGRATION.md](MIGRATION.md) before importing your existing Python/MySQL records. The importer requires a separate empty target database and refuses to overwrite target rows.
