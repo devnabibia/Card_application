@@ -268,12 +268,22 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	if idempotencyKey != "" {
-		var existing transaction
-		err := tx.QueryRowContext(r.Context(), "SELECT t.id,t.card_id,t.amount,t.description,t.created_at FROM transaction_idempotency i JOIN transactions t ON t.id=i.transaction_id WHERE i.user_id=? AND i.idempotency_key=?", uid(r), idempotencyKey).Scan(&existing.ID,&existing.CardID,&existing.Amount,&existing.Description,&existing.CreatedAt)
+		var transactionID, approvalID sql.NullInt64
+		err := tx.QueryRowContext(r.Context(), "SELECT transaction_id,approval_id FROM transaction_idempotency WHERE user_id=? AND idempotency_key=?", uid(r), idempotencyKey).Scan(&transactionID,&approvalID)
 		if err == nil {
 			if err := tx.Commit(); err != nil { writeError(w, 500, "could not complete idempotent request"); return }
-			writeJSON(w, http.StatusOK, existing)
-			return
+			if transactionID.Valid {
+				var existing transaction
+				if err := a.db.QueryRowContext(r.Context(), "SELECT id,card_id,amount,description,created_at FROM transactions WHERE id=?", transactionID.Int64).Scan(&existing.ID,&existing.CardID,&existing.Amount,&existing.Description,&existing.CreatedAt); err != nil { writeError(w, 500, "could not load saved transaction"); return }
+				writeJSON(w, http.StatusOK, existing)
+				return
+			}
+			if approvalID.Valid {
+				var status string
+				if err := a.db.QueryRowContext(r.Context(), "SELECT status FROM approval_requests WHERE id=? AND user_id=?", approvalID.Int64, uid(r)).Scan(&status); err != nil { writeError(w, 500, "could not load saved approval request"); return }
+				writeJSON(w, http.StatusAccepted, map[string]any{"approval_id":approvalID.Int64,"status":status,"message":"spending limit exceeded; request sent for administrator approval"})
+				return
+			}
 		}
 		if err != sql.ErrNoRows { writeError(w, 500, "could not check transaction request key"); return }
 	}
@@ -310,6 +320,20 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 			if err != nil { writeError(w, http.StatusInternalServerError, "could not submit limit exception for approval"); return }
 			approvalID, err := res.LastInsertId()
 			if err != nil { writeError(w, http.StatusInternalServerError, "could not create approval request"); return }
+			if idempotencyKey != "" {
+				if _, err := tx.ExecContext(r.Context(), "INSERT INTO transaction_idempotency(user_id,idempotency_key,approval_id) VALUES(?,?,?)", uid(r), idempotencyKey, approvalID); err != nil {
+					_ = tx.Rollback()
+					var existingID int64
+					if lookupErr := a.db.QueryRowContext(r.Context(), "SELECT approval_id FROM transaction_idempotency WHERE user_id=? AND idempotency_key=?", uid(r), idempotencyKey).Scan(&existingID); lookupErr == nil {
+						var existingStatus string
+						_ = a.db.QueryRowContext(r.Context(), "SELECT status FROM approval_requests WHERE id=?", existingID).Scan(&existingStatus)
+						writeJSON(w, http.StatusAccepted, map[string]any{"approval_id":existingID,"status":existingStatus,"message":"spending limit exceeded; request sent for administrator approval"})
+						return
+					}
+					writeError(w, 500, "could not save approval request key")
+					return
+				}
+			}
 			message := fmt.Sprintf("Attempted spend of %d exceeds the %s card limit", in.Amount, strings.ToLower(period))
 			if _, err := tx.ExecContext(r.Context(), "INSERT INTO risk_alerts(user_id,card_id,approval_id,alert_type,severity,message) VALUES(?,?,?,'SPENDING_LIMIT_EXCEEDED','HIGH',?)", uid(r), in.CardID, approvalID, message); err != nil {
 				writeError(w, http.StatusInternalServerError, "could not create spending risk alert")
