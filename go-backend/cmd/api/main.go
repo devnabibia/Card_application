@@ -105,6 +105,8 @@ func main() {
 	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
 	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
 	mux.Handle("POST /api/v1/auth/logout", a.auth(http.HandlerFunc(a.logout)))
+	mux.Handle("POST /api/v1/auth/password/change", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.changePassword))))
+	mux.Handle("GET /api/v1/auth/activity", a.auth(http.HandlerFunc(a.securityActivity)))
 	mux.Handle("POST /api/v1/auth/mfa/setup", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.setupMFA))))
 	mux.Handle("POST /api/v1/auth/mfa/enable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.enableMFA))))
 	mux.Handle("POST /api/v1/auth/mfa/disable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.disableMFA))))
@@ -270,6 +272,80 @@ func (a *app) token(id int64, r *http.Request)(string,error) {
 	}
 	c:=claims{UserID:id,TokenVersion:version,SessionID:sessionID,RegisteredClaims:jwt.RegisteredClaims{ID:sessionID,ExpiresAt:jwt.NewNumericDate(expires),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256,c).SignedString(a.jwtKey)
+}
+
+func (a *app) changePassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if !decode(w, r, &in) { return }
+	if len(in.NewPassword) < 10 || len(in.NewPassword) > 72 {
+		writeError(w, http.StatusBadRequest, "new password must be 10–72 characters")
+		return
+	}
+	if in.CurrentPassword == in.NewPassword {
+		writeError(w, http.StatusBadRequest, "new password must be different from your current password")
+		return
+	}
+	var currentHash, email string
+	if err := a.db.QueryRowContext(r.Context(), "SELECT password_hash,email FROM users WHERE id=?", uid(r)).Scan(&currentHash, &email); err != nil {
+		writeError(w, http.StatusNotFound, "account not found")
+		return
+	}
+	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(in.CurrentPassword)) != nil {
+		writeError(w, http.StatusUnauthorized, "current password is incorrect")
+		return
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not secure new password")
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not change password"); return }
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(r.Context(), "UPDATE users SET password_hash=?,token_version=token_version+1 WHERE id=?", string(newHash), uid(r)); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not change password")
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), "UPDATE login_sessions SET revoked_at=UTC_TIMESTAMP() WHERE user_id=? AND revoked_at IS NULL", uid(r)); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not revoke existing sessions")
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "PASSWORD_CHANGED"); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not record password security event")
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not finish password change")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status":"password_changed","message":"Password changed. All devices have been signed out; sign in again."})
+}
+
+func (a *app) securityActivity(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.QueryContext(r.Context(), `SELECT e.event_type,e.ip_address,e.created_at
+		FROM security_events e JOIN users u ON LOWER(u.email)=LOWER(e.email)
+		WHERE u.id=? ORDER BY e.created_at DESC,e.id DESC LIMIT 20`, uid(r))
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not load account security activity"); return }
+	defer rows.Close()
+	type item struct {
+		EventType string `json:"event_type"`
+		IPAddress string `json:"ip_address"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+	out := []item{}
+	for rows.Next() {
+		var v item
+		if err := rows.Scan(&v.EventType,&v.IPAddress,&v.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read account security activity")
+			return
+		}
+		out = append(out,v)
+	}
+	if err := rows.Err(); err != nil { writeError(w, http.StatusInternalServerError, "could not finish account security activity"); return }
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *app) logout(w http.ResponseWriter, r *http.Request) {
