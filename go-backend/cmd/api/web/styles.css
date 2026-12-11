@@ -196,3 +196,42 @@ button, input, select { max-width: 100%; }
 .trend-track span{display:block;width:100%;min-height:4px;background:#496baf;border-radius:7px 7px 2px 2px}
 .trend-day small{font-size:11px;color:#718096}
 @media(max-width:520px){.trend-panel{padding:16px 12px}.spending-trend{gap:6px}.trend-day>strong{font-size:9px}.trend-track{height:76px}.trend-day small{font-size:10px}}
+
+
+.report-filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 14px;
+  background: var(--panel, #fff);
+}
+.report-filters label {
+  display: grid;
+  gap: 6px;
+  min-width: 180px;
+  color: var(--muted, #64748b);
+  font-size: 13px;
+  font-weight: 600;
+}
+.report-filters input {
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid var(--border, #dbe1ea);
+  border-radius: 9px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+}
+.report-summary { margin: 18px 0; }
+#reports .admin-grid { margin-top: 16px; }
+#reports .admin-panel { min-width: 0; }
+#reports .table-wrap { max-height: 390px; overflow: auto; }
+@media (max-width: 640px) {
+  .report-filters { align-items: stretch; }
+  .report-filters label { min-width: 100%; }
+  .report-filters button { width: 100%; }
+}
