@@ -55,6 +55,27 @@ function renderCards() {
 function renderTransactions(rows) {
   const cards = new Map(state.cards.map(card => [card.id, card.label]));
   $("transactions-list").innerHTML = rows.length ? rows.map(tx => `<tr><td>${safe(tx.description)}</td><td>${safe(cards.get(tx.card_id) || "Card")}</td><td>${safe(date(tx.date_created))}</td><td class="amount-cell">${money(tx.amount)}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No transactions found.</td></tr>';
+  $("export-transactions").disabled = rows.length === 0;
+}
+function exportTransactionsCSV() {
+  if (!state.transactions.length) { notice("There are no transactions to export."); return; }
+  const cards = new Map(state.cards.map(card => [card.id, card.label]));
+  const quote = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+  const rows = [
+    ["Date", "Description", "Card", "Amount"],
+    ...state.transactions.map(tx => [tx.date_created, tx.description, cards.get(tx.card_id) || "Card", tx.amount])
+  ];
+  const csv = "\\uFEFF" + rows.map(row => row.map(quote).join(",")).join("\\r\\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `cardspace-transactions-${new Date().toISOString().slice(0,10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  notice(`Exported ${state.transactions.length} transaction(s) to CSV.`);
 }
 function renderMyApprovals(rows) {
   const cards = new Map(state.cards.map(card => [card.id, card.label]));
@@ -110,6 +131,7 @@ $("cards-list").addEventListener("click", async (event) => {
   } catch(error) { notice(error.message); }
 });
 $("show-transaction-form").addEventListener("click", () => { $("transaction-form").hidden = false; });
+$("export-transactions").addEventListener("click", exportTransactionsCSV);
 $("cancel-transaction").addEventListener("click", () => { $("transaction-form").reset(); $("transaction-form").hidden = true; });
 $("transaction-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -123,7 +145,7 @@ $("transaction-search").addEventListener("input", () => {
   clearTimeout(state.searchTimer);
   state.searchTimer = setTimeout(async () => {
     const keyword = $("transaction-search").value.trim();
-    try { const rows = await api("/api/v1/transactions" + (keyword ? "?keyword=" + encodeURIComponent(keyword) : "")); renderTransactions(rows); }
+    try { const rows = await api("/api/v1/transactions" + (keyword ? "?keyword=" + encodeURIComponent(keyword) : "")); state.transactions = rows; renderTransactions(rows); }
     catch(error) { notice(error.message); }
   }, 250);
 });
