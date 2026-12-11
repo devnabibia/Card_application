@@ -124,13 +124,32 @@ async function loadAdminDashboard() {
 }
 
 function signOut() { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; showAuth(); }
-$("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); document.querySelectorAll(".mobile-navigation .nav-link").forEach(link => {
-  link.addEventListener("click", () => {
-    document.querySelector(".mobile-navigation").open = false;
-    document.querySelectorAll(".mobile-navigation .nav-link").forEach(item => item.classList.toggle("active", item === link));
-  });
+$("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); authMode(); });
+
+// Navigation is wired once, independently of the sign-in/register toggle.
+const mobileNavigation = document.querySelector(".mobile-navigation");
+const navigationSummary = mobileNavigation?.querySelector("summary");
+const navigationLinks = [...document.querySelectorAll(".mobile-navigation .nav-link")];
+function closeNavigation() { if (mobileNavigation) mobileNavigation.open = false; }
+function syncNavigationState() {
+  if (!navigationSummary || !mobileNavigation) return;
+  const expanded = mobileNavigation.open;
+  navigationSummary.setAttribute("aria-expanded", String(expanded));
+  navigationSummary.setAttribute("aria-label", expanded ? "Close navigation" : "Open navigation");
+}
+mobileNavigation?.addEventListener("toggle", syncNavigationState);
+navigationLinks.forEach(link => link.addEventListener("click", () => {
+  navigationLinks.forEach(item => item.classList.toggle("active", item === link));
+  closeNavigation();
+  syncNavigationState();
+}));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && mobileNavigation?.open) { closeNavigation(); navigationSummary?.focus(); }
 });
-authMode(); });
+document.addEventListener("click", event => {
+  if (mobileNavigation?.open && !mobileNavigation.contains(event.target)) { closeNavigation(); syncNavigationState(); }
+});
+syncNavigationState();
 $("auth-form").addEventListener("submit", async (event) => {
   event.preventDefault(); notice("", "auth-notice"); $("auth-submit").disabled = true;
   try {
