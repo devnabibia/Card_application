@@ -315,3 +315,27 @@ button, input, select { max-width: 100%; }
 .pin-security .inline-form label{min-width:150px}
 #wallet-pin,#wallet-pin-new,#wallet-pin-confirm,#wallet-pin-current{letter-spacing:.25em}
 @media(max-width:520px){.notifications-panel{padding:14px}.notification-item{align-items:flex-start;flex-direction:column}.pin-security .inline-form{display:grid;grid-template-columns:1fr}.pin-security .inline-form label{min-width:0}.notification-toggle{min-width:38px;height:38px}}
+
+
+/* Cardspace production hardening panels */
+.wallet-limit-summary{padding:12px 14px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:var(--panel,#fff);font-size:13px;line-height:1.6}
+.wallet-disputes-panel{margin-top:18px;padding:18px}
+.wallet-disputes-panel .inline-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end}
+.device-sessions{display:grid;gap:12px;padding:18px 0;border-top:1px solid var(--border,#e5e7eb)}
+.sessions-list{display:grid;gap:9px}
+.session-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px;border:1px solid var(--border,#e5e7eb);border-radius:12px;background:var(--panel,#fff)}
+.session-item>div{display:grid;gap:5px;min-width:0}
+.session-item small{color:var(--muted,#64748b);overflow-wrap:anywhere}
+.session-item .role-pill{width:max-content}
+#admin-wallet-reconciliation{padding:12px;border-radius:10px;background:#f4f7fb;line-height:1.6}
+#admin-wallet-freeze-form,#admin-wallet-limit-form{display:grid;gap:10px}
+@media(max-width:720px){
+  .wallet-disputes-panel{padding:14px}
+  .wallet-disputes-panel .inline-form{grid-template-columns:1fr}
+  .session-item{align-items:flex-start;flex-direction:column}
+  .session-item button{width:100%}
+}
+@media(max-width:480px){
+  .wallet-limit-summary{font-size:12px}
+  .device-sessions{padding:14px 0}
+}
