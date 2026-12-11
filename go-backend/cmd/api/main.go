@@ -101,6 +101,7 @@ func main() {
 	mux.Handle("POST /api/v1/cards/{id}/deactivate", a.auth(http.HandlerFunc(a.deactivateCard)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
+	mux.Handle("GET /api/v1/transactions/{id}", a.auth(http.HandlerFunc(a.getTransaction)))
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
 	mux.Handle("GET /api/v1/cards/{id}/limit", a.auth(http.HandlerFunc(a.getCardLimit)))
 	mux.Handle("POST /api/v1/approvals", a.auth(http.HandlerFunc(a.requestApproval)))
@@ -310,9 +311,33 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 func (a *app) listTransactions(w http.ResponseWriter,r *http.Request) {
 	q:="SELECT t.id,t.card_id,t.amount,t.description,t.created_at FROM transactions t JOIN cards c ON c.id=t.card_id WHERE c.user_id=?"; args:=[]any{uid(r)}
 	if keyword:=strings.TrimSpace(r.URL.Query().Get("keyword")); keyword!="" { q+=" AND t.description LIKE ?"; args=append(args,"%"+keyword+"%") }
+	if from:=strings.TrimSpace(r.URL.Query().Get("from")); from!="" {
+		start,err:=time.Parse("2006-01-02",from); if err!=nil { writeError(w,400,"from must use YYYY-MM-DD format"); return }
+		q+=" AND t.created_at>=?"; args=append(args,start.UTC())
+	}
+	if to:=strings.TrimSpace(r.URL.Query().Get("to")); to!="" {
+		end,err:=time.Parse("2006-01-02",to); if err!=nil { writeError(w,400,"to must use YYYY-MM-DD format"); return }
+		if from:=strings.TrimSpace(r.URL.Query().Get("from")); from!="" { start,_:=time.Parse("2006-01-02",from); if start.After(end) { writeError(w,400,"from date must not be after to date"); return } }
+		q+=" AND t.created_at<?"; args=append(args,end.AddDate(0,0,1).UTC())
+	}
 	q+=" ORDER BY t.created_at DESC LIMIT 500"
 	rows,err:=a.db.QueryContext(r.Context(),q,args...); if err!=nil { writeError(w,500,"could not list transactions"); return }; defer rows.Close()
 	out:=[]transaction{}; for rows.Next(){var t transaction; if err:=rows.Scan(&t.ID,&t.CardID,&t.Amount,&t.Description,&t.CreatedAt); err!=nil {writeError(w,500,"could not read transactions");return};out=append(out,t)}; if err:=rows.Err(); err!=nil { writeError(w,500,"could not finish reading transactions"); return }; writeJSON(w,200,out)
+}
+
+func (a *app) getTransaction(w http.ResponseWriter,r *http.Request) {
+	id,ok:=pathID(w,r); if !ok { return }
+	var result struct {
+		transaction
+		CardLabel string `json:"card_label"`
+		CardNumber string `json:"card_no"`
+	}
+	err:=a.db.QueryRowContext(r.Context(),`SELECT t.id,t.card_id,t.amount,t.description,t.created_at,c.label,c.card_no
+		FROM transactions t JOIN cards c ON c.id=t.card_id WHERE t.id=? AND c.user_id=?`,id,uid(r)).
+		Scan(&result.ID,&result.CardID,&result.Amount,&result.Description,&result.CreatedAt,&result.CardLabel,&result.CardNumber)
+	if err==sql.ErrNoRows { writeError(w,404,"transaction not found"); return }
+	if err!=nil { writeError(w,500,"could not load transaction details"); return }
+	writeJSON(w,200,result)
 }
 func (a *app) transactionSummary(w http.ResponseWriter,r *http.Request) {
 	cacheKey:=summaryCacheKey(uid(r))
