@@ -54,8 +54,32 @@ function renderCards() {
 }
 function renderTransactions(rows) {
   const cards = new Map(state.cards.map(card => [card.id, card.label]));
-  $("transactions-list").innerHTML = rows.length ? rows.map(tx => `<tr><td>${safe(tx.description)}</td><td>${safe(cards.get(tx.card_id) || "Card")}</td><td>${safe(date(tx.date_created))}</td><td class="amount-cell">${money(tx.amount)}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No transactions found.</td></tr>';
+  $("transactions-list").innerHTML = rows.length ? rows.map(tx => `<tr><td><button class="transaction-open" type="button" data-transaction-id="${tx.id}">${safe(tx.description)}</button></td><td>${safe(cards.get(tx.card_id) || "Card")}</td><td>${safe(date(tx.date_created))}</td><td class="amount-cell">${money(tx.amount)}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No transactions found.</td></tr>';
   $("export-transactions").disabled = rows.length === 0;
+}
+async function loadTransactions() {
+  const params = new URLSearchParams();
+  const keyword = $("transaction-search").value.trim();
+  const from = $("transaction-from").value;
+  const to = $("transaction-to").value;
+  if (keyword) params.set("keyword", keyword);
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const query = params.toString();
+  const rows = await api("/api/v1/transactions" + (query ? "?" + query : ""));
+  state.transactions = rows;
+  renderTransactions(rows);
+}
+async function showTransactionDetails(id) {
+  try {
+    const item = await api(`/api/v1/transactions/${encodeURIComponent(id)}`);
+    $("detail-description").textContent = item.description;
+    $("detail-card").textContent = item.card_label + " · " + item.card_no;
+    $("detail-amount").textContent = money(item.amount);
+    $("detail-date").textContent = date(item.date_created);
+    $("detail-id").textContent = "#" + item.id;
+    $("transaction-dialog").showModal();
+  } catch (error) { notice(error.message); }
 }
 function exportTransactionsCSV() {
   if (!state.transactions.length) { notice("There are no transactions to export."); return; }
@@ -141,14 +165,27 @@ $("transaction-form").addEventListener("submit", async (event) => {
     notice(result?.status === "PENDING" ? "Spending limit reached. Your request was sent for administrator approval." : "Transaction recorded."); await refresh();
   } catch(error) { notice(error.message); }
 });
-$("transaction-search").addEventListener("input", () => {
+const scheduleTransactionLoad = () => {
   clearTimeout(state.searchTimer);
   state.searchTimer = setTimeout(async () => {
-    const keyword = $("transaction-search").value.trim();
-    try { const rows = await api("/api/v1/transactions" + (keyword ? "?keyword=" + encodeURIComponent(keyword) : "")); state.transactions = rows; renderTransactions(rows); }
+    try { await loadTransactions(); }
     catch(error) { notice(error.message); }
   }, 250);
+};
+$("transaction-search").addEventListener("input", scheduleTransactionLoad);
+$("transaction-from").addEventListener("change", scheduleTransactionLoad);
+$("transaction-to").addEventListener("change", scheduleTransactionLoad);
+$("clear-transaction-filters").addEventListener("click", () => {
+  $("transaction-search").value = "";
+  $("transaction-from").value = "";
+  $("transaction-to").value = "";
+  loadTransactions().catch(error => notice(error.message));
 });
+$("transactions-list").addEventListener("click", event => {
+  const button = event.target.closest("button[data-transaction-id]");
+  if (button) showTransactionDetails(button.dataset.transactionId);
+});
+$("close-transaction-dialog").addEventListener("click", () => $("transaction-dialog").close());
 
 $("admin-refresh").addEventListener("click", async () => { try { await loadAdminDashboard(); notice("Administration data refreshed."); } catch (error) { notice(error.message); } });
 $("admin-users").addEventListener("change", async (event) => {
