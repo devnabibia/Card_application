@@ -120,6 +120,8 @@ func main() {
 	mux.Handle("POST /api/v1/admin/approvals/{id}/approve", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"APPROVED") })))
 	mux.Handle("POST /api/v1/admin/approvals/{id}/reject", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"REJECTED") })))
 	mux.Handle("GET /api/v1/admin/audit-logs", a.adminOnly(http.HandlerFunc(a.listAuditLogs)))
+	mux.Handle("GET /api/v1/admin/security-events", a.adminOnly(http.HandlerFunc(a.listSecurityEvents)))
+	mux.Handle("GET /api/v1/admin/metrics", a.adminOnly(http.HandlerFunc(a.adminMetrics)))
 	mux.Handle("GET /api/v1/admin/risk-alerts", a.adminOnly(http.HandlerFunc(a.listRiskAlerts)))
 	mux.Handle("PUT /api/v1/admin/risk-alerts/{id}", a.adminOnly(http.HandlerFunc(a.updateRiskAlert)))
 
@@ -181,8 +183,14 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 	var in struct{ Email string `json:"email"`; Password string `json:"password"` }
 	if !decode(w,r,&in) { return }
 	var id int64; var hash, role string
-	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash,role FROM users WHERE email=?",strings.ToLower(strings.TrimSpace(in.Email))).Scan(&id,&hash,&role)
-	if err!=nil || bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil { writeError(w,401,"invalid email or password"); return }
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash,role FROM users WHERE email=?",email).Scan(&id,&hash,&role)
+	if err!=nil || bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil {
+		_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_FAILED")
+		writeError(w,401,"invalid email or password")
+		return
+	}
+	_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_SUCCESS")
 	_,_=a.db.ExecContext(r.Context(),"UPDATE cards SET status='ACTIVE' WHERE user_id=? AND label='SYSTEM CARD'",id)
 	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(id)).Err() }
 	token,err:=a.token(id); if err!=nil { writeError(w,500,"could not create session"); return }
