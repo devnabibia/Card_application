@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [] };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -57,6 +57,62 @@ function renderWallet(wallet, rows) {
     const sent = item.direction === "SENT";
     return `<tr><td>${safe(item.reference)}</td><td><span class="role-pill">${safe(item.direction)}</span></td><td>${safe(item.counterparty)}</td><td>${safe(date(item.created_at))}</td><td class="amount-cell ${sent ? "wallet-debit" : "wallet-credit"}">${sent ? "−" : "+"}KES ${money(item.amount)}</td><td>${safe(item.status)}</td></tr>`;
   }).join("") : '<tr><td colspan="6" class="empty-state">No wallet transfers yet.</td></tr>';
+}
+function localDateInput(value) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+async function loadWalletStatement() {
+  const from = $("wallet-statement-from").value;
+  const to = $("wallet-statement-to").value;
+  if (!from || !to) { notice("Choose both statement dates."); return; }
+  const button = $("wallet-statement-run");
+  button.disabled = true;
+  try {
+    const statement = await api(`/api/v1/wallet/statements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    state.walletStatement = statement;
+    $("wallet-statement-opening").textContent = `KES ${money(statement.opening_balance)}`;
+    $("wallet-statement-sent").textContent = `KES ${money(statement.total_sent)}`;
+    $("wallet-statement-received").textContent = `KES ${money(statement.total_received)}`;
+    $("wallet-statement-closing").textContent = `KES ${money(statement.closing_balance)}`;
+    $("wallet-statement-rows").innerHTML = statement.transactions.length ? statement.transactions.map(item => {
+      const sent = item.direction === "SENT";
+      return `<tr><td>${safe(date(item.created_at))}</td><td>${safe(item.reference)}</td><td><span class="role-pill">${safe(item.direction)}</span></td><td>${safe(item.counterparty)}</td><td>${safe(item.memo || "—")}</td><td class="amount-cell ${sent ? "wallet-debit" : "wallet-credit"}">${sent ? "−" : "+"}KES ${money(item.amount)}</td></tr>`;
+    }).join("") : '<tr><td colspan="6" class="empty-state">No posted transfers in this period.</td></tr>';
+    $("wallet-statement-note").textContent = `Statement: ${from} to ${to}. ${statement.transactions.length} transactions shown (maximum 5,000).`;
+    $("wallet-statement-export").disabled = statement.transactions.length === 0;
+    notice("Wallet statement generated.");
+  } catch (error) {
+    state.walletStatement = null;
+    $("wallet-statement-export").disabled = true;
+    notice(error.message);
+  } finally { button.disabled = false; }
+}
+function exportWalletStatementCSV() {
+  const statement = state.walletStatement;
+  if (!statement) return;
+  const quote = value => '"' + String(value ?? "").replace(/"/g, '""') + '"';
+  const lines = [
+    ["Cardspace wallet statement", statement.from + " to " + statement.to],
+    ["Opening balance (KES)", statement.opening_balance],
+    ["Total sent (KES)", statement.total_sent],
+    ["Total received (KES)", statement.total_received],
+    ["Closing balance (KES)", statement.closing_balance],
+    [],
+    ["Date","Reference","Direction","Other account","Memo","Amount (KES)","Status"]
+  ];
+  for (const item of statement.transactions) {
+    const signed = item.direction === "SENT" ? -Number(item.amount) : Number(item.amount);
+    lines.push([item.created_at,item.reference,item.direction,item.counterparty,item.memo,signed,item.status]);
+  }
+  const csv = "\\uFEFF" + lines.map(row => row.map(quote).join(",")).join("\\r\\n");
+  const blob = new Blob([csv], {type:"text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url; link.download = `cardspace-wallet-statement-${statement.from}-to-${statement.to}.csv`;
+  document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
 }
 async function refreshWallet() {
   const [wallet, rows] = await Promise.all([api("/api/v1/wallet"), api("/api/v1/wallet/transfers")]);
@@ -282,6 +338,8 @@ $("wallet-show-qr").addEventListener("click", showMyPaymentQR);
 $("wallet-scan-qr").addEventListener("click", startWalletQRScanner);
 $("wallet-stop-scan").addEventListener("click", stopWalletQRScanner);
 document.addEventListener("visibilitychange", () => { if (document.hidden) stopWalletQRScanner(); });
+$("wallet-statement-run").addEventListener("click", loadWalletStatement);
+$("wallet-statement-export").addEventListener("click", exportWalletStatementCSV);
 $("wallet-refresh").addEventListener("click", async () => {
   try { await refreshWallet(); notice("Wallet refreshed."); }
   catch (error) { notice(error.message); }
