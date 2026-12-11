@@ -26,7 +26,7 @@ func TestWalletPhoneNormalization(t *testing.T) {
 		if got := normalizeKenyaPhone(input); got != want { t.Errorf("normalizeKenyaPhone(%q)=%q, want %q", input, got, want) }
 	}
 	if !kenyaPhonePattern.MatchString(normalizeKenyaPhone("0712345678")) { t.Fatal("valid Kenyan phone should match") }
-	if kenyaPhonePattern.MatchString(normalizeKenyaPhone("0112345678")) { t.Fatal("unsupported phone prefix should not match") }
+	if kenyaPhonePattern.MatchString(normalizeKenyaPhone("0612345678")) { t.Fatal("unsupported phone prefix should not match") }
 }
 
 func TestWalletUsernameValidation(t *testing.T) {
