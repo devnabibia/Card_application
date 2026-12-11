@@ -4,7 +4,6 @@ services:
     runtime: docker
     region: frankfurt
     plan: free
-    branch: feat/render-deployment-prep
     dockerfilePath: ./go-backend/Dockerfile
     dockerContext: ./go-backend
     healthCheckPath: /health
