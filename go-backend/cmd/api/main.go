@@ -160,6 +160,7 @@ func main() {
 	mux.Handle("PUT /api/v1/admin/wallet/disputes/{id}", a.adminOnly(http.HandlerFunc(a.reviewWalletDispute)))
 	mux.Handle("GET /api/v1/admin/wallet/risk-events", a.adminOnly(http.HandlerFunc(a.adminWalletRiskEvents)))
 	mux.Handle("GET /api/v1/admin/wallet/reconciliation", a.adminOnly(http.HandlerFunc(a.walletReconciliation)))
+	mux.Handle("POST /api/v1/admin/wallet/transfers/{id}/reverse", a.adminOnly(http.HandlerFunc(a.reverseWalletTransfer)))
 	mux.Handle("PUT /api/v1/admin/risk-alerts/{id}", a.adminOnly(http.HandlerFunc(a.updateRiskAlert)))
 
 	webFS, err := fs.Sub(webFiles, "web")
