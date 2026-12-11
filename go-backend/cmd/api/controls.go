@@ -68,6 +68,25 @@ func migrateControls(ctx context.Context, db *sql.DB) error {
 			CONSTRAINT fk_risk_approval FOREIGN KEY(approval_id) REFERENCES approval_requests(id) ON DELETE SET NULL,
 			INDEX idx_risk_status(status, created_at)
 		)`,
+		`CREATE TABLE IF NOT EXISTS security_events (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			email VARCHAR(190) NOT NULL DEFAULT '',
+			ip_address VARCHAR(64) NOT NULL DEFAULT '',
+			event_type VARCHAR(40) NOT NULL,
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			INDEX idx_security_event_type(event_type,created_at)
+		)`,
+		`CREATE TABLE IF NOT EXISTS transaction_idempotency (
+			user_id BIGINT NOT NULL,
+			idempotency_key VARCHAR(128) NOT NULL,
+			transaction_id BIGINT NULL,
+			approval_id BIGINT NULL,
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(user_id,idempotency_key),
+			CONSTRAINT fk_idempotency_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+			CONSTRAINT fk_idempotency_transaction FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+			CONSTRAINT fk_idempotency_approval FOREIGN KEY(approval_id) REFERENCES approval_requests(id) ON DELETE CASCADE
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.ExecContext(ctx, statement); err != nil { return fmt.Errorf("controls migration: %w", err) }
@@ -75,6 +94,9 @@ func migrateControls(ctx context.Context, db *sql.DB) error {
 	var roleColumnCount int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='role'").Scan(&roleColumnCount); err != nil { return fmt.Errorf("check user role column: %w", err) }
 	if roleColumnCount == 0 { if _, err := db.ExecContext(ctx, "ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'USER'"); err != nil { return fmt.Errorf("add user role column: %w", err) } }
+	var tokenVersionColumnCount int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='token_version'").Scan(&tokenVersionColumnCount); err != nil { return fmt.Errorf("check token version column: %w", err) }
+	if tokenVersionColumnCount == 0 { if _, err := db.ExecContext(ctx, "ALTER TABLE users ADD COLUMN token_version BIGINT NOT NULL DEFAULT 0"); err != nil { return fmt.Errorf("add token version column: %w", err) } }
 	if adminEmail := strings.ToLower(strings.TrimSpace(env("ADMIN_EMAIL", ""))); adminEmail != "" {
 		if _, err := db.ExecContext(ctx, "UPDATE users SET role='ADMIN' WHERE email=?", adminEmail); err != nil { return fmt.Errorf("bootstrap admin: %w", err) }
 	}
@@ -264,4 +286,35 @@ func (a *app) listRiskAlerts(w http.ResponseWriter, r *http.Request) {
 	out:=[]item{}
 	for rows.Next(){var v item;if err:=rows.Scan(&v.ID,&v.UserID,&v.CardID,&v.ApprovalID,&v.AlertType,&v.Severity,&v.Message,&v.Status,&v.CreatedAt);err!=nil{writeError(w,500,"could not read risk alerts");return};out=append(out,v)}
 	if err:=rows.Err();err!=nil{writeError(w,500,"could not finish risk alerts");return};writeJSON(w,200,out)
+}
+
+func (a *app) listSecurityEvents(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id,email,ip_address,event_type,created_at FROM security_events ORDER BY id DESC LIMIT 100")
+	if err != nil { writeError(w, 500, "could not load security events"); return }
+	defer rows.Close()
+	type event struct { ID int64 `json:"id"`; Email string `json:"email"`; IPAddress string `json:"ip_address"`; EventType string `json:"event_type"`; CreatedAt time.Time `json:"created_at"` }
+	out := []event{}
+	for rows.Next() { var item event; if err := rows.Scan(&item.ID,&item.Email,&item.IPAddress,&item.EventType,&item.CreatedAt); err != nil { writeError(w,500,"could not read security events"); return }; out=append(out,item) }
+	if err := rows.Err(); err != nil { writeError(w,500,"could not finish reading security events"); return }
+	writeJSON(w,200,out)
+}
+
+func (a *app) adminMetrics(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	metrics := map[string]any{"status":"healthy"}
+	queries := []struct { key, query string }{
+		{"registered_users","SELECT COUNT(*) FROM users"},
+		{"cards","SELECT COUNT(*) FROM cards"},
+		{"transactions","SELECT COUNT(*) FROM transactions"},
+		{"pending_approvals","SELECT COUNT(*) FROM approval_requests WHERE status='PENDING'"},
+		{"open_risk_alerts","SELECT COUNT(*) FROM risk_alerts WHERE status='OPEN'"},
+	}
+	for _, item := range queries { var count int64; if err := a.db.QueryRowContext(ctx,item.query).Scan(&count); err != nil { writeError(w,503,"could not collect platform metrics"); return }; metrics[item.key]=count }
+	if err := a.db.PingContext(ctx); err != nil { metrics["status"]="degraded"; writeError(w,503,"database health check failed"); return }
+	metrics["database"]="connected"
+	metrics["database_check_ms"]=time.Since(started).Milliseconds()
+	metrics["observed_at"]=time.Now().UTC()
+	writeJSON(w,200,metrics)
 }

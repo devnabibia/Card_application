@@ -1,99 +1,131 @@
-<!-- PROJECT SHIELDS -->
-<!--
-*** I'm using markdown "reference style" links for readability.
-*** Reference links are enclosed in brackets [ ] instead of parentheses ( ).
-*** See the bottom of this document for the declaration of the reference variables
-*** for contributors-url, forks-url, etc. This is an optional, concise syntax you may use.
-*** https://www.markdownguide.org/basic-syntax/#reference-style-links
--->
+# Cardspace
 
+Cardspace is a card and transaction management application built with Go, MySQL, and a lightweight browser interface. Users can manage card records, record transactions, review spending summaries, and submit requests for administrator approval. Administrators can manage roles, spending limits, approvals, risk alerts, and audit history.
 
-<!-- PROJECT LOGO -->
-<br />
-<div align="center">
+> **Important:** Cardspace currently records and manages transaction data. It is not connected to a card network, bank, mobile-money provider, or payment processor. A transaction record in Cardspace does not move money.
 
-<h3 align="center">Card Transaction System</h3>
+## Technology
 
-  <p align="center">
-    This project allows users to perform card operations (creation, deletion, updating, listing), view user operations in detail or in summary, and perform transactions with a card number.
-    <br />
-  </p>
-</div>
+- **Backend:** Go 1.26, standard `net/http`
+- **Database:** MySQL
+- **Optional cache:** Redis (the API continues without Redis)
+- **Authentication:** JWT bearer tokens and bcrypt password hashes
+- **Frontend:** HTML, CSS, and vanilla JavaScript embedded into the Go binary
+- **Hosting:** Railway
 
-<!-- ABOUT THE PROJECT -->
-## About The Project
+## Repository layout
 
-### Built With
-
-* FastAPI
-* Redis
-* MySQL
-* Docker
-
-<!-- GETTING STARTED -->
-## Getting Started
-### Prerequisites
-
-Before running, make sure you have Docker installed on your system.
-
-### Installation
-
-1. Clone the repo
-   ```sh
-   git clone https://github.com/devnabibia/Card_application.git
-   ```
-2. Create a virtual environment and activate it
-   ```sh
-   python -m venv venv
-   venv\Scripts\activate
-  
-   ```
-3. Create a .env file based on .env.example and configure your environment variables:
-   ``` sh
-   copy env.example .env
-   ```
-5. Install requirements
-   ```sh
-   pip install -r requirements.txt
-   ```
-6. Build the Docker containers:
-``` sh
-  docker-compose build
-```
-7. Start the Docker containers:
-``` sh
-  docker-compose up -d
+```text
+go-backend/
+  cmd/api/
+    main.go
+    controls.go
+    web/
+      index.html
+      app.js
+      styles.css
 ```
 
-### Endpoint Examples
-#### Create User
+## Requirements
 
-![create-user](https://github.com/seymaozler/card-application/assets/63790943/eaff879e-29ea-4f75-88f3-6b4e0101d699)
+- Go 1.26 or newer
+- MySQL 8-compatible database
+- Redis is optional
+- A JWT signing secret containing at least 32 characters
 
-####  After the user is created, a card with the label "SYSTEM CARD" is assigned to the user.
-![ilk-kart-listesi](https://github.com/seymaozler/card-application/assets/63790943/19b13986-60ec-43d9-8413-987ec8b8e0e5)
+## Configuration
 
-#### Login User
-![login-user](https://github.com/seymaozler/card-application/assets/63790943/c5426995-2fc7-4ae3-8051-df65b3e768ce)
+Set the following environment variables for the API:
 
-#### Create Card
-![create-card](https://github.com/seymaozler/card-application/assets/63790943/4e8ed78a-d70d-477a-84cc-e9750c36be29)
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DATABASE_DSN` | One database option required | Full MySQL DSN. If omitted, the individual database settings below are used. |
+| `DATABASE_USERNAME` | If no DSN | MySQL username |
+| `DATABASE_PASSWORD` | If no DSN | MySQL password |
+| `DATABASE_ADDRESS` | If no DSN | MySQL host and port, for example `127.0.0.1:3306` |
+| `DATABASE_NAME` | If no DSN | Database name |
+| `JWT_SECRET` | Yes | Random secret of at least 32 characters |
+| `PORT` | No | HTTP port; defaults to `8080` |
+| `REDIS_ADDRESS` | No | Redis host and port; Redis is optional |
+| `REDIS_PASSWORD` | No | Redis password, if configured |
+| `CORS_ORIGIN` | Recommended | Exact trusted frontend origin. The default is `*`; set a specific origin in production. |
+| `ADMIN_EMAIL` | Optional | Email address to promote to administrator when that account exists during API startup. |
 
-#### List Cards
-![list-cards](https://github.com/seymaozler/card-application/assets/63790943/f7fe6e1d-b5bb-4d67-a9cf-0b6f9880339b)
+Do not commit production secrets to Git. Configure them as service environment variables in Railway or your local environment.
 
-#### Update Card
-![update-card](https://github.com/seymaozler/card-application/assets/63790943/12cf1bfb-1b24-42f7-a11d-38f59000f7e0)
+To generate a JWT secret locally:
 
-#### Delete Card
-![delete-card](https://github.com/seymaozler/card-application/assets/63790943/c5ddb9b7-c86e-4b6d-aae0-92ff6ba9f7ec)
+```sh
+openssl rand -hex 32
+```
 
-#### Add Transaction
-![add-transactions](https://github.com/seymaozler/card-application/assets/63790943/7a1b9c34-0cfe-428f-819e-dd049cda24dd)
+## Run locally
 
-#### Transaction Details
-![transaction-details](https://github.com/seymaozler/card-application/assets/63790943/bd5bd832-9577-4f84-a1b5-a8ced21d6f77)
+1. Create a MySQL database and user, then grant the user access to that database.
+2. Set the required environment variables.
+3. Start the API:
 
-#### Get Transactions by Keyword
-![searc-transaction](https://github.com/seymaozler/card-application/assets/63790943/93a03a03-2e6d-4c96-85d9-7a70001f4615)
+```sh
+cd go-backend
+go mod download
+go run ./cmd/api
+```
 
+The API applies its database migrations at startup and serves the web interface and API from the same process. Open `http://localhost:8080` (or the port configured in `PORT`).
+
+## Run tests
+
+From the `go-backend` directory:
+
+```sh
+go test ./...
+```
+
+## Main API routes
+
+All routes except registration, login, and health require an `Authorization: Bearer <token>` header.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/health` | API and database health |
+| POST | `/api/v1/auth/register` | Register an account |
+| POST | `/api/v1/auth/login` | Sign in |
+| GET | `/api/v1/users/me` | Current account |
+| GET, POST | `/api/v1/cards` | List and create cards |
+| GET, PUT, DELETE | `/api/v1/cards/{id}` | Read, update, and delete a card |
+| POST | `/api/v1/cards/{id}/activate` | Activate a card |
+| POST | `/api/v1/cards/{id}/deactivate` | Deactivate a card |
+| GET, POST | `/api/v1/transactions` | List and record transactions |
+| GET | `/api/v1/transactions/summary` | Spending summary |
+| GET | `/api/v1/transactions/{id}` | Transaction details |
+| GET | `/api/v1/approvals` | List the current user's approval requests |
+| POST | `/api/v1/approvals` | Request approval |
+
+Administrator routes are under `/api/v1/admin` and require the `ADMIN` role. They cover user roles, card limits, approvals, risk alerts, and audit logs.
+
+## Security notes
+
+- Passwords are hashed with bcrypt.
+- API sessions use signed JWT bearer tokens with a 24-hour expiry.
+- The API validates ownership before exposing user card and transaction records.
+- HTTP server read, write, header, and idle timeouts are configured.
+- Responses include basic browser security headers.
+- Request JSON bodies are size-limited and reject unknown fields.
+- Configure a specific `CORS_ORIGIN` for production rather than relying on the permissive local default.
+- Use HTTPS in production and rotate secrets if they are exposed.
+
+## Railway deployment
+
+Deploy the Go API service from the `go-backend` directory (or configure the service root directory accordingly). Attach a MySQL service and provide its connection settings to the API. Set `JWT_SECRET`, `CORS_ORIGIN`, and, if required, `ADMIN_EMAIL` in the API service variables. Redis is optional.
+
+The application runs migrations during startup. Back up the MySQL database before deploying schema changes, and verify the deployment health endpoint after each release:
+
+```text
+GET https://YOUR-API-DOMAIN/health
+```
+
+## Product status and next steps
+
+Current capabilities include card records, activation controls, transaction records, summaries, CSV export in the browser, spending limits, approval requests, administrator controls, risk alerts, and audit history.
+
+Before treating this as a production financial service, the next work should include persistent rate limiting for authentication, stronger session lifecycle controls, idempotency for transaction creation, comprehensive database-backed integration tests, backup/restore drills, monitoring, and a separately authorised payment-provider integration.

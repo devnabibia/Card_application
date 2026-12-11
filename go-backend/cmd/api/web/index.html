@@ -69,6 +69,10 @@
 
         <section id="overview" class="section">
           <div class="section-heading"><div><h2>At a glance</h2><p class="muted">A quick summary of your card activity.</p></div><button id="refresh" class="secondary">↻ Refresh</button></div>
+          <div class="trend-panel">
+            <div class="trend-heading"><div><h3>Spending trend</h3><p class="muted">Your recorded spending over the last seven days.</p></div><strong id="trend-total">—</strong></div>
+            <div id="spending-trend" class="spending-trend" role="img" aria-label="Seven day spending trend"><p class="empty-state">Loading spending trend…</p></div>
+          </div>
           <div class="stats-grid">
             <article class="stat-card"><span class="stat-label">Active cards</span><strong id="active-count">—</strong><small>Ready to use</small><span class="stat-icon blue">▤</span></article>
             <article class="stat-card"><span class="stat-label">Active card spending</span><strong id="active-spend">—</strong><small>Total recorded spending</small><span class="stat-icon violet">↗</span></article>
@@ -119,6 +123,12 @@
         </section>
         <section id="admin" class="section" hidden>
           <div class="section-heading"><div><h2>Administration</h2><p class="muted">Manage access, approvals, card limits and risk reviews.</p></div><button id="admin-refresh" class="secondary">↻ Refresh admin</button></div>
+          <div id="admin-metrics" class="stats-grid admin-metrics">
+            <article class="stat-card"><span class="stat-label">Registered users</span><strong id="metric-users">—</strong><small>Platform accounts</small></article>
+            <article class="stat-card"><span class="stat-label">Cards</span><strong id="metric-cards">—</strong><small>All registered cards</small></article>
+            <article class="stat-card"><span class="stat-label">Transactions</span><strong id="metric-transactions">—</strong><small>Recorded transactions</small></article>
+            <article class="stat-card"><span class="stat-label">Open risk alerts</span><strong id="metric-risks">—</strong><small>Require review</small></article>
+          </div>
           <div class="admin-grid">
             <article class="admin-panel"><h3>User access</h3><p class="muted">Promote trusted accounts to administrator.</p><div class="table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Change role</th></tr></thead><tbody id="admin-users"><tr><td colspan="3" class="empty-state">Loading…</td></tr></tbody></table></div></article>
             <article class="admin-panel"><h3>Set card spending limit</h3><p class="muted">Amounts use the same integer units as transactions.</p><form id="admin-limit-form" class="admin-form">
@@ -129,6 +139,7 @@
             </form></article>
             <article class="admin-panel"><h3>Approval requests</h3><p class="muted">Review requests that exceed configured limits.</p><div class="table-wrap"><table><thead><tr><th>Request</th><th>Amount</th><th>Status</th><th>Decision</th></tr></thead><tbody id="admin-approvals"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
             <article class="admin-panel"><h3>Risk alerts</h3><p class="muted">Review high-value requests and other flagged activity.</p><div class="table-wrap"><table><thead><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Action</th></tr></thead><tbody id="admin-risks"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel wide"><h3>Security activity</h3><p class="muted">Recent successful and failed sign-in attempts.</p><div class="table-wrap"><table><thead><tr><th>Event</th><th>Email</th><th>IP address</th><th>Date</th></tr></thead><tbody id="admin-security-events"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
             <article class="admin-panel wide"><h3>Audit trail</h3><p class="muted">Recent administrative and account activity.</p><div class="table-wrap"><table><thead><tr><th>Action</th><th>Entity</th><th>Actor</th><th>IP address</th><th>Date</th></tr></thead><tbody id="admin-audit"><tr><td colspan="5" class="empty-state">Loading…</td></tr></tbody></table></div></article>
           </div>
         </section>
@@ -136,6 +147,6 @@
       </div>
     </section>
   </main>
-  <script src="/app.js?v=20261211-navigation1" defer></script>
+  <script src="/app.js?v=20261211-phase1" defer></script>
 </body>
 </html>

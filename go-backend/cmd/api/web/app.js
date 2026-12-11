@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, searchTimer: null };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, searchTimer: null, transactionRequestKey: null };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -25,8 +25,8 @@ function authMode() {
   $("auth-password").setAttribute("minlength", state.register ? "8" : "1");
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals")
+  const [user, cards, summary, transactions, approvals, trend] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend")
   ]);
   state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals;
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
@@ -35,12 +35,29 @@ async function loadDashboard() {
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals);
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend);
   const isAdmin = user.role === "ADMIN";
   $("admin-nav").hidden = !isAdmin;
   $("admin").hidden = !isAdmin;
   if (isAdmin) await loadAdminDashboard();
 }
+
+function renderSpendingTrend(rows) {
+  const container = $("spending-trend");
+  const total = rows.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  $("trend-total").textContent = money(total);
+  const max = Math.max(1, ...rows.map(item => Number(item.amount || 0)));
+  container.innerHTML = rows.map(item => {
+    const amount = Number(item.amount || 0);
+    const height = Math.max(5, Math.round((amount / max) * 100));
+    return `<div class="trend-day" title="${safe(item.label)}: ${safe(money(amount))}">
+      <strong>${safe(money(amount))}</strong>
+      <div class="trend-track"><span style="height:${height}%"></span></div>
+      <small>${safe(item.label)}</small>
+    </div>`;
+  }).join("");
+}
+
 function renderCards() {
   $("cards-list").innerHTML = state.cards.length ? state.cards.map(card => {
     const system = card.label.toUpperCase() === "SYSTEM CARD";
@@ -113,17 +130,23 @@ function renderTransactionCardOptions() {
 async function refresh() { try { notice(""); await loadDashboard(); } catch (error) { notice(error.message); if (/token|unauthor/i.test(error.message)) signOut(); } }
 
 async function loadAdminDashboard() {
-  const [users, approvals, risks, audit] = await Promise.all([
+  const [users, approvals, risks, audit, metrics, securityEvents] = await Promise.all([
     api("/api/v1/admin/users"), api("/api/v1/admin/approvals"),
-    api("/api/v1/admin/risk-alerts"), api("/api/v1/admin/audit-logs")
+    api("/api/v1/admin/risk-alerts"), api("/api/v1/admin/audit-logs"),
+    api("/api/v1/admin/metrics"), api("/api/v1/admin/security-events")
   ]);
+  $("metric-users").textContent = metrics.registered_users ?? 0;
+  $("metric-cards").textContent = metrics.cards ?? 0;
+  $("metric-transactions").textContent = metrics.transactions ?? 0;
+  $("metric-risks").textContent = metrics.open_risk_alerts ?? 0;
+  $("admin-security-events").innerHTML = securityEvents.length ? securityEvents.map(e => "<tr><td><span class=\"role-pill\">" + safe(e.event_type) + "</span></td><td>" + safe(e.email) + "</td><td>" + safe(e.ip_address) + "</td><td>" + safe(date(e.created_at)) + "</td></tr>").join("") : '<tr><td colspan="4" class="empty-state">No sign-in events recorded.</td></tr>';
   $("admin-users").innerHTML = users.length ? users.map(u => `<tr><td>${safe(u.email)}</td><td><span class="role-pill">${safe(u.role)}</span></td><td><select data-user-role="${u.id}" aria-label="Role for ${safe(u.email)}"><option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option><option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option></select></td></tr>`).join("") : '<tr><td colspan="3" class="empty-state">No users found.</td></tr>';
   $("admin-approvals").innerHTML = approvals.length ? approvals.map(a => `<tr><td>#${a.id} · User ${a.user_id}<br><small>${safe(a.description)}</small></td><td>${money(a.amount)}</td><td><span class="role-pill">${safe(a.status)}</span></td><td>${a.status === "PENDING" ? `<div class="admin-actions"><button class="mini-action approve" data-approval="approve" data-id="${a.id}">Approve</button><button class="mini-action reject" data-approval="reject" data-id="${a.id}">Reject</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No approval requests.</td></tr>';
   $("admin-risks").innerHTML = risks.length ? risks.map(r => `<tr><td>${safe(r.message)}<br><small>User ${r.user_id} · Card ${r.card_id}</small></td><td><span class="severity ${safe(r.severity.toLowerCase())}">${safe(r.severity)}</span></td><td>${safe(r.status)}</td><td>${r.status === "OPEN" ? `<div class="admin-actions"><button class="mini-action" data-risk="REVIEWED" data-id="${r.id}">Reviewed</button><button class="mini-action reject" data-risk="DISMISSED" data-id="${r.id}">Dismiss</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No risk alerts.</td></tr>';
   $("admin-audit").innerHTML = audit.length ? audit.map(a => `<tr><td>${safe(a.action)}</td><td>${safe(a.entity_type)} #${a.entity_id}</td><td>${a.actor_user_id ?? "System"}</td><td>${safe(a.ip_address)}</td><td>${safe(date(a.created_at))}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-state">No audit events yet.</td></tr>';
 }
 
-function signOut() { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; showAuth(); }
+async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; showAuth(); } }
 $("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); authMode(); });
 
 // Navigation is wired once, independently of the sign-in/register toggle.
@@ -185,7 +208,10 @@ $("cancel-transaction").addEventListener("click", () => { $("transaction-form").
 $("transaction-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const result = await api("/api/v1/transactions", { method:"POST", body:JSON.stringify({ card_id:Number($("transaction-card").value), amount:Number($("transaction-amount").value), description:$("transaction-description").value.trim() }) });
+    if (!state.transactionRequestKey) state.transactionRequestKey = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : "cs-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    const requestKey = state.transactionRequestKey;
+    const result = await api("/api/v1/transactions", { method:"POST", headers:{"Idempotency-Key":requestKey}, body:JSON.stringify({ card_id:Number($("transaction-card").value), amount:Number($("transaction-amount").value), description:$("transaction-description").value.trim() }) });
+    state.transactionRequestKey = null;
     $("transaction-form").reset(); $("transaction-form").hidden = true;
     notice(result?.status === "PENDING" ? "Spending limit reached. Your request was sent for administrator approval." : "Transaction recorded."); await refresh();
   } catch(error) { notice(error.message); }

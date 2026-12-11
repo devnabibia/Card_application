@@ -11,10 +11,12 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"net"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -34,10 +36,12 @@ type app struct {
 	db *sql.DB
 	cache *redis.Client
 	jwtKey []byte
+	authLimiter *rateLimiter
 }
 
 type claims struct {
 	UserID int64 `json:"user_id"`
+	TokenVersion int64 `json:"token_version"`
 	jwt.RegisteredClaims
 }
 
@@ -86,11 +90,13 @@ func main() {
 
 	key := os.Getenv("JWT_SECRET")
 	if len(key) < 32 { log.Fatal("JWT_SECRET must be set and contain at least 32 characters") }
-	a := &app{db:db, cache:cache, jwtKey:[]byte(key)}
+	a := &app{db:db, cache:cache, jwtKey:[]byte(key), authLimiter:newRateLimiter(12, 15*time.Minute)}
+	a.authLimiter.redis = cache
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
-	mux.HandleFunc("POST /api/v1/auth/register", a.register)
-	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
+	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
+	mux.Handle("POST /api/v1/auth/logout", a.auth(http.HandlerFunc(a.logout)))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
@@ -100,6 +106,7 @@ func main() {
 	mux.Handle("POST /api/v1/cards/{id}/activate", a.auth(http.HandlerFunc(a.activateCard)))
 	mux.Handle("POST /api/v1/cards/{id}/deactivate", a.auth(http.HandlerFunc(a.deactivateCard)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
+	mux.Handle("GET /api/v1/transactions/trend", a.auth(http.HandlerFunc(a.transactionTrend)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
 	mux.Handle("GET /api/v1/transactions/{id}", a.auth(http.HandlerFunc(a.getTransaction)))
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
@@ -113,6 +120,8 @@ func main() {
 	mux.Handle("POST /api/v1/admin/approvals/{id}/approve", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"APPROVED") })))
 	mux.Handle("POST /api/v1/admin/approvals/{id}/reject", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.reviewApproval(w,r,"REJECTED") })))
 	mux.Handle("GET /api/v1/admin/audit-logs", a.adminOnly(http.HandlerFunc(a.listAuditLogs)))
+	mux.Handle("GET /api/v1/admin/security-events", a.adminOnly(http.HandlerFunc(a.listSecurityEvents)))
+	mux.Handle("GET /api/v1/admin/metrics", a.adminOnly(http.HandlerFunc(a.adminMetrics)))
 	mux.Handle("GET /api/v1/admin/risk-alerts", a.adminOnly(http.HandlerFunc(a.listRiskAlerts)))
 	mux.Handle("PUT /api/v1/admin/risk-alerts/{id}", a.adminOnly(http.HandlerFunc(a.updateRiskAlert)))
 
@@ -120,10 +129,19 @@ func main() {
 	if err != nil { log.Fatalf("load web interface: %v", err) }
 	mux.Handle("GET /", http.FileServer(http.FS(webFS)))
 
-	handler := cors(logging(mux))
+	handler := securityHeaders(cors(logging(mux)))
 	addr := ":"+env("PORT","8080")
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 	log.Printf("Card Application Go API listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, handler))
+	log.Fatal(server.ListenAndServe())
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -165,8 +183,14 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 	var in struct{ Email string `json:"email"`; Password string `json:"password"` }
 	if !decode(w,r,&in) { return }
 	var id int64; var hash, role string
-	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash,role FROM users WHERE email=?",strings.ToLower(strings.TrimSpace(in.Email))).Scan(&id,&hash,&role)
-	if err!=nil || bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil { writeError(w,401,"invalid email or password"); return }
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash,role FROM users WHERE email=?",email).Scan(&id,&hash,&role)
+	if err!=nil || bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil {
+		_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_FAILED")
+		writeError(w,401,"invalid email or password")
+		return
+	}
+	_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_SUCCESS")
 	_,_=a.db.ExecContext(r.Context(),"UPDATE cards SET status='ACTIVE' WHERE user_id=? AND label='SYSTEM CARD'",id)
 	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(id)).Err() }
 	token,err:=a.token(id); if err!=nil { writeError(w,500,"could not create session"); return }
@@ -174,8 +198,20 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 }
 
 func (a *app) token(id int64)(string,error) {
-	c:=claims{UserID:id,RegisteredClaims:jwt.RegisteredClaims{ExpiresAt:jwt.NewNumericDate(time.Now().Add(24*time.Hour)),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
+	var version int64
+	if a.db != nil {
+		if err := a.db.QueryRow("SELECT token_version FROM users WHERE id=?", id).Scan(&version); err != nil { return "", err }
+	}
+	c:=claims{UserID:id,TokenVersion:version,RegisteredClaims:jwt.RegisteredClaims{ExpiresAt:jwt.NewNumericDate(time.Now().Add(24*time.Hour)),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256,c).SignedString(a.jwtKey)
+}
+
+func (a *app) logout(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET token_version=token_version+1 WHERE id=?", uid(r)); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not revoke sessions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status":"signed_out","message":"All active sessions have been revoked"})
 }
 
 type contextKey string
@@ -187,6 +223,13 @@ func (a *app) auth(next http.Handler) http.Handler {
 		t,err:=jwt.ParseWithClaims(h,&claims{},func(t *jwt.Token)(any,error){ if t.Method.Alg()!=jwt.SigningMethodHS256.Alg(){return nil,errors.New("unexpected signing method")}; return a.jwtKey,nil })
 		if err!=nil || !t.Valid { writeError(w,401,"invalid or expired token"); return }
 		c,ok:=t.Claims.(*claims); if !ok || c.UserID<1 { writeError(w,401,"invalid token claims"); return }
+		if a.db != nil {
+			var currentVersion int64
+			if err := a.db.QueryRowContext(r.Context(), "SELECT token_version FROM users WHERE id=?", c.UserID).Scan(&currentVersion); err != nil || currentVersion != c.TokenVersion {
+				writeError(w, http.StatusUnauthorized, "session has been revoked; sign in again")
+				return
+			}
+		}
 		next.ServeHTTP(w,r.WithContext(context.WithValue(r.Context(),userIDKey,c.UserID)))
 	})
 }
@@ -238,6 +281,11 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decode(w, r, &in) { return }
 	in.Description = strings.TrimSpace(in.Description)
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey != "" && (len(idempotencyKey) < 8 || len(idempotencyKey) > 128) {
+		writeError(w, http.StatusBadRequest, "Idempotency-Key must contain 8 to 128 characters")
+		return
+	}
 	if in.CardID < 1 || in.Amount <= 0 || in.Description == "" || len(in.Description) > 200 {
 		writeError(w, http.StatusBadRequest, "card_id, positive amount and description are required")
 		return
@@ -248,6 +296,27 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil { writeError(w, http.StatusInternalServerError, "could not start transaction"); return }
 	defer tx.Rollback()
+
+	if idempotencyKey != "" {
+		var transactionID, approvalID sql.NullInt64
+		err := tx.QueryRowContext(r.Context(), "SELECT transaction_id,approval_id FROM transaction_idempotency WHERE user_id=? AND idempotency_key=?", uid(r), idempotencyKey).Scan(&transactionID,&approvalID)
+		if err == nil {
+			if err := tx.Commit(); err != nil { writeError(w, 500, "could not complete idempotent request"); return }
+			if transactionID.Valid {
+				var existing transaction
+				if err := a.db.QueryRowContext(r.Context(), "SELECT id,card_id,amount,description,created_at FROM transactions WHERE id=?", transactionID.Int64).Scan(&existing.ID,&existing.CardID,&existing.Amount,&existing.Description,&existing.CreatedAt); err != nil { writeError(w, 500, "could not load saved transaction"); return }
+				writeJSON(w, http.StatusOK, existing)
+				return
+			}
+			if approvalID.Valid {
+				var status string
+				if err := a.db.QueryRowContext(r.Context(), "SELECT status FROM approval_requests WHERE id=? AND user_id=?", approvalID.Int64, uid(r)).Scan(&status); err != nil { writeError(w, 500, "could not load saved approval request"); return }
+				writeJSON(w, http.StatusAccepted, map[string]any{"approval_id":approvalID.Int64,"status":status,"message":"spending limit exceeded; request sent for administrator approval"})
+				return
+			}
+		}
+		if err != sql.ErrNoRows { writeError(w, 500, "could not check transaction request key"); return }
+	}
 
 	var status string
 	if err := tx.QueryRowContext(r.Context(), "SELECT status FROM cards WHERE id=? AND user_id=? FOR UPDATE", in.CardID, uid(r)).Scan(&status); err != nil {
@@ -281,6 +350,20 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 			if err != nil { writeError(w, http.StatusInternalServerError, "could not submit limit exception for approval"); return }
 			approvalID, err := res.LastInsertId()
 			if err != nil { writeError(w, http.StatusInternalServerError, "could not create approval request"); return }
+			if idempotencyKey != "" {
+				if _, err := tx.ExecContext(r.Context(), "INSERT INTO transaction_idempotency(user_id,idempotency_key,approval_id) VALUES(?,?,?)", uid(r), idempotencyKey, approvalID); err != nil {
+					_ = tx.Rollback()
+					var existingID int64
+					if lookupErr := a.db.QueryRowContext(r.Context(), "SELECT approval_id FROM transaction_idempotency WHERE user_id=? AND idempotency_key=?", uid(r), idempotencyKey).Scan(&existingID); lookupErr == nil {
+						var existingStatus string
+						_ = a.db.QueryRowContext(r.Context(), "SELECT status FROM approval_requests WHERE id=?", existingID).Scan(&existingStatus)
+						writeJSON(w, http.StatusAccepted, map[string]any{"approval_id":existingID,"status":existingStatus,"message":"spending limit exceeded; request sent for administrator approval"})
+						return
+					}
+					writeError(w, 500, "could not save approval request key")
+					return
+				}
+			}
 			message := fmt.Sprintf("Attempted spend of %d exceeds the %s card limit", in.Amount, strings.ToLower(period))
 			if _, err := tx.ExecContext(r.Context(), "INSERT INTO risk_alerts(user_id,card_id,approval_id,alert_type,severity,message) VALUES(?,?,?,'SPENDING_LIMIT_EXCEEDED','HIGH',?)", uid(r), in.CardID, approvalID, message); err != nil {
 				writeError(w, http.StatusInternalServerError, "could not create spending risk alert")
@@ -297,6 +380,16 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 	if err != nil { writeError(w, http.StatusInternalServerError, "could not create transaction"); return }
 	id, err := res.LastInsertId()
 	if err != nil { writeError(w, http.StatusInternalServerError, "could not identify transaction"); return }
+	if idempotencyKey != "" {
+		if _, err := tx.ExecContext(r.Context(), "INSERT INTO transaction_idempotency(user_id,idempotency_key,transaction_id) VALUES(?,?,?)", uid(r), idempotencyKey, id); err != nil {
+			_ = tx.Rollback()
+			var existing transaction
+			lookupErr := a.db.QueryRowContext(r.Context(), "SELECT t.id,t.card_id,t.amount,t.description,t.created_at FROM transaction_idempotency i JOIN transactions t ON t.id=i.transaction_id WHERE i.user_id=? AND i.idempotency_key=?", uid(r), idempotencyKey).Scan(&existing.ID,&existing.CardID,&existing.Amount,&existing.Description,&existing.CreatedAt)
+			if lookupErr == nil { writeJSON(w, http.StatusOK, existing); return }
+			writeError(w, http.StatusInternalServerError, "could not save transaction request key")
+			return
+		}
+	}
 	if err := tx.Commit(); err != nil { writeError(w, http.StatusInternalServerError, "could not save transaction"); return }
 
 	a.audit(r, "TRANSACTION_CREATED", "TRANSACTION", id, fmt.Sprintf(`{"card_id":%d,"amount":%d}`, in.CardID, in.Amount))
@@ -339,6 +432,33 @@ func (a *app) getTransaction(w http.ResponseWriter,r *http.Request) {
 	if err!=nil { writeError(w,500,"could not load transaction details"); return }
 	writeJSON(w,200,result)
 }
+
+func (a *app) transactionTrend(w http.ResponseWriter, r *http.Request) {
+	const days = 7
+	start := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -(days-1))
+	rows, err := a.db.QueryContext(r.Context(), `SELECT DATE_FORMAT(t.created_at,'%Y-%m-%d'), COALESCE(SUM(t.amount),0)
+		FROM transactions t JOIN cards c ON c.id=t.card_id
+		WHERE c.user_id=? AND t.created_at>=?
+		GROUP BY DATE_FORMAT(t.created_at,'%Y-%m-%d') ORDER BY DATE_FORMAT(t.created_at,'%Y-%m-%d')`, uid(r), start)
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not load spending trend"); return }
+	defer rows.Close()
+	totals := make(map[string]int64, days)
+	for rows.Next() {
+		var day string
+		var amount int64
+		if err := rows.Scan(&day, &amount); err != nil { writeError(w, 500, "could not read spending trend"); return }
+		totals[day] = amount
+	}
+	if err := rows.Err(); err != nil { writeError(w, 500, "could not finish spending trend"); return }
+	out := make([]map[string]any, 0, days)
+	for i:=0; i<days; i++ {
+		day := start.AddDate(0,0,i)
+		key := day.Format("2006-01-02")
+		out = append(out, map[string]any{"date":key, "label":day.Format("Mon"), "amount":totals[key]})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (a *app) transactionSummary(w http.ResponseWriter,r *http.Request) {
 	cacheKey:=summaryCacheKey(uid(r))
 	if a.cache!=nil { if data,err:=a.cache.Get(r.Context(),cacheKey).Bytes(); err==nil { var cached map[string]int64; if json.Unmarshal(data,&cached)==nil { writeJSON(w,200,cached); return } } }
@@ -353,4 +473,64 @@ func writeJSON(w http.ResponseWriter,status int,v any){w.Header().Set("Content-T
 func writeError(w http.ResponseWriter,status int,msg string){writeJSON(w,status,map[string]string{"error":msg})}
 func env(k, fallback string)string{if v:=os.Getenv(k);v!=""{return v};return fallback}
 func logging(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){start:=time.Now();next.ServeHTTP(w,r);log.Printf("%s %s %s",r.Method,r.URL.Path,time.Since(start))})}
+
+type rateBucket struct { count int; reset time.Time }
+type rateLimiter struct {
+	mu sync.Mutex
+	buckets map[string]rateBucket
+	max int
+	window time.Duration
+	redis *redis.Client
+}
+func newRateLimiter(max int, window time.Duration) *rateLimiter {
+	return &rateLimiter{buckets: make(map[string]rateBucket), max: max, window: window}
+}
+func (l *rateLimiter) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(key); err == nil { key = host }
+		if l.redis != nil {
+			const script = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]); end; return {n,redis.call('PTTL',KEYS[1])}"
+			result, err := l.redis.Eval(r.Context(), script, []string{"cardspace:auth-rate:" + key}, l.window.Milliseconds()).Result()
+			if err == nil {
+				if values, ok := result.([]interface{}); ok && len(values) == 2 {
+					count, _ := strconv.ParseInt(fmt.Sprint(values[0]), 10, 64)
+					ttl, _ := strconv.ParseInt(fmt.Sprint(values[1]), 10, 64)
+					if count > int64(l.max) { retry := int(ttl/1000)+1; w.Header().Set("Retry-After", strconv.Itoa(retry)); writeError(w, http.StatusTooManyRequests, "too many authentication attempts; try again later"); return }
+					next.ServeHTTP(w, r); return
+				}
+			}
+		}
+		now := time.Now()
+		l.mu.Lock()
+		bucket := l.buckets[key]
+		if now.After(bucket.reset) { bucket = rateBucket{reset: now.Add(l.window)} }
+		if bucket.count >= l.max {
+			retry := int(time.Until(bucket.reset).Seconds()) + 1
+			l.buckets[key] = bucket
+			l.mu.Unlock()
+			w.Header().Set("Retry-After", strconv.Itoa(retry))
+			writeError(w, http.StatusTooManyRequests, "too many authentication attempts; try again later")
+			return
+		}
+		bucket.count++
+		l.buckets[key] = bucket
+		if len(l.buckets) > 10000 {
+			for ip, item := range l.buckets { if now.After(item.reset) { delete(l.buckets, ip) } }
+		}
+		l.mu.Unlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func cors(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("Access-Control-Allow-Origin",env("CORS_ORIGIN","*"));w.Header().Set("Access-Control-Allow-Headers","Authorization, Content-Type");w.Header().Set("Access-Control-Allow-Methods","GET, POST, PUT, DELETE, OPTIONS");if r.Method==http.MethodOptions{w.WriteHeader(http.StatusNoContent);return};next.ServeHTTP(w,r)})}
