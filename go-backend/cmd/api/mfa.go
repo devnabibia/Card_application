@@ -186,7 +186,7 @@ func (a *app) setupMFA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not protect authenticator secret")
 		return
 	}
-	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET mfa_secret_enc=?,mfa_enabled=0 WHERE id=?", encrypted, uid(r)); err != nil {
+	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET mfa_secret_enc=?,mfa_enabled=0,mfa_last_used_step=0 WHERE id=?", encrypted, uid(r)); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not save authenticator setup")
 		return
 	}
@@ -255,7 +255,7 @@ func (a *app) disableMFA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authenticator code is invalid")
 		return
 	}
-	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET mfa_enabled=0,mfa_secret_enc=NULL,token_version=token_version+1 WHERE id=?", uid(r)); err != nil {
+	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET mfa_enabled=0,mfa_secret_enc=NULL,mfa_last_used_step=0,token_version=token_version+1 WHERE id=?", uid(r)); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not disable authenticator verification")
 		return
 	}
