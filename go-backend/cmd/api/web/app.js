@@ -201,7 +201,8 @@ $("cancel-transaction").addEventListener("click", () => { $("transaction-form").
 $("transaction-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const result = await api("/api/v1/transactions", { method:"POST", body:JSON.stringify({ card_id:Number($("transaction-card").value), amount:Number($("transaction-amount").value), description:$("transaction-description").value.trim() }) });
+    const requestKey = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : "cs-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    const result = await api("/api/v1/transactions", { method:"POST", headers:{"Idempotency-Key":requestKey}, body:JSON.stringify({ card_id:Number($("transaction-card").value), amount:Number($("transaction-amount").value), description:$("transaction-description").value.trim() }) });
     $("transaction-form").reset(); $("transaction-form").hidden = true;
     notice(result?.status === "PENDING" ? "Spending limit reached. Your request was sent for administrator approval." : "Transaction recorded."); await refresh();
   } catch(error) { notice(error.message); }
