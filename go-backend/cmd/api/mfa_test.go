@@ -10,15 +10,15 @@ func TestMFASecretEncryption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &app{jwtKey: []byte(strings.Repeat("k", 32))}
-	encrypted, err := app.encryptMFASecret(secret)
+	application := &app{jwtKey: []byte(strings.Repeat("k", 32))}
+	encrypted, err := application.encryptMFASecret(secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if encrypted == secret || strings.Contains(encrypted, secret) {
 		t.Fatal("stored authenticator secret must be encrypted")
 	}
-	decrypted, err := app.decryptMFASecret(encrypted)
+	decrypted, err := application.decryptMFASecret(encrypted)
 	if err != nil {
 		t.Fatal(err)
 	}
