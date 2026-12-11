@@ -51,6 +51,7 @@ type user struct {
 	Role string `json:"role"`
 	CreatedAt time.Time `json:"date_created"`
 	UpdatedAt time.Time `json:"date_modified"`
+	MFAEnabled bool `json:"mfa_enabled"`
 }
 
 type card struct {
@@ -84,6 +85,7 @@ func main() {
 	if err = db.PingContext(ctx); err != nil { log.Fatalf("database connection: %v", err) }
 	if err = migrate(ctx, db); err != nil { log.Fatalf("database migration: %v", err) }
 	if err = migrateControls(ctx, db); err != nil { log.Fatalf("controls migration: %v", err) }
+	if err = migrateMFA(ctx, db); err != nil { log.Fatalf("MFA migration: %v", err) }
 
 	cache := redis.NewClient(&redis.Options{Addr:env("REDIS_ADDRESS","127.0.0.1:6379"), Password:os.Getenv("REDIS_PASSWORD")})
 	if err := cache.Ping(ctx).Err(); err != nil { log.Printf("Redis unavailable; continuing without cache: %v", err); cache = nil }
@@ -97,6 +99,9 @@ func main() {
 	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
 	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
 	mux.Handle("POST /api/v1/auth/logout", a.auth(http.HandlerFunc(a.logout)))
+	mux.Handle("POST /api/v1/auth/mfa/setup", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.setupMFA))))
+	mux.Handle("POST /api/v1/auth/mfa/enable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.enableMFA))))
+	mux.Handle("POST /api/v1/auth/mfa/disable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.disableMFA))))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
@@ -181,15 +186,31 @@ func (a *app) register(w http.ResponseWriter,r *http.Request) {
 }
 
 func (a *app) login(w http.ResponseWriter,r *http.Request) {
-	var in struct{ Email string `json:"email"`; Password string `json:"password"` }
+	var in struct{ Email string `json:"email"`; Password string `json:"password"`; MFACode string `json:"mfa_code"` }
 	if !decode(w,r,&in) { return }
-	var id int64; var hash, role string
+	var id int64; var hash, role string; var mfaEnabled bool; var mfaSecret sql.NullString
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash,role FROM users WHERE email=?",email).Scan(&id,&hash,&role)
+	err:=a.db.QueryRowContext(r.Context(),"SELECT id,password_hash,role,mfa_enabled,mfa_secret_enc FROM users WHERE email=?",email).Scan(&id,&hash,&role,&mfaEnabled,&mfaSecret)
 	if err!=nil || bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil {
 		_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_FAILED")
 		writeError(w,401,"invalid email or password")
 		return
+	}
+	if mfaEnabled {
+		if strings.TrimSpace(in.MFACode) == "" {
+			writeJSON(w, http.StatusOK, map[string]bool{"mfa_required": true})
+			return
+		}
+		if !mfaSecret.Valid {
+			writeError(w, http.StatusUnauthorized, "authenticator is not configured correctly; contact support")
+			return
+		}
+		secret, secretErr := a.decryptMFASecret(mfaSecret.String)
+		if secretErr != nil || !a.consumeTOTP(r, id, secret, in.MFACode) {
+			_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_MFA_FAILED")
+			writeError(w, http.StatusUnauthorized, "authenticator code is invalid")
+			return
+		}
 	}
 	_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_SUCCESS")
 	_,_=a.db.ExecContext(r.Context(),"UPDATE cards SET status='ACTIVE' WHERE user_id=? AND label='SYSTEM CARD'",id)
@@ -237,7 +258,7 @@ func (a *app) auth(next http.Handler) http.Handler {
 func uid(r *http.Request) int64 { v,_:=r.Context().Value(userIDKey).(int64); return v }
 
 func (a *app) me(w http.ResponseWriter,r *http.Request) {
-	var u user; err:=a.db.QueryRowContext(r.Context(),"SELECT id,email,role,created_at,updated_at FROM users WHERE id=?",uid(r)).Scan(&u.ID,&u.Email,&u.Role,&u.CreatedAt,&u.UpdatedAt)
+	var u user; err:=a.db.QueryRowContext(r.Context(),"SELECT id,email,role,created_at,updated_at,mfa_enabled FROM users WHERE id=?",uid(r)).Scan(&u.ID,&u.Email,&u.Role,&u.CreatedAt,&u.UpdatedAt,&u.MFAEnabled)
 	if err!=nil { writeError(w,404,"user not found"); return }; writeJSON(w,200,u)
 }
 func (a *app) listCards(w http.ResponseWriter,r *http.Request) {

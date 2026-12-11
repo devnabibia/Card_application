@@ -60,7 +60,7 @@ When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port 
 
 ## Web interface
 
-The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description and date search, CSV export, date-range spending reports with card/day breakdowns, and an administrator dashboard for user roles, spending limits, approvals, risk alerts, security events, and audit history. The admin dashboard is visible only to accounts with the `ADMIN` role. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
+The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description and date search, CSV export, date-range spending reports with card/day breakdowns, optional authenticator-based two-step verification, and an administrator dashboard for user roles, spending limits, approvals, risk alerts, security events, and audit history. The admin dashboard is visible only to accounts with the `ADMIN` role. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
 
 ## Migrating existing data
 
@@ -74,6 +74,9 @@ All endpoints are under `/api/v1`. Send JSON and use `Authorization: Bearer <tok
 | GET | `/health` | Health check |
 | POST | `/api/v1/auth/register` | Register; creates a SYSTEM CARD |
 | POST | `/api/v1/auth/login` | Login |
+| POST | `/api/v1/auth/mfa/setup` | Generate an encrypted authenticator setup secret (authenticated) |
+| POST | `/api/v1/auth/mfa/enable` | Enable authenticator verification using a six-digit code |
+| POST | `/api/v1/auth/mfa/disable` | Disable authenticator verification with password and code |
 | GET | `/api/v1/users/me` | Current user |
 | GET | `/api/v1/cards` | List cards |
 | POST | `/api/v1/cards` | Create card |
@@ -113,6 +116,7 @@ Amounts are stored as integer minor units, matching the original project's integ
 - Use a strong, unique `JWT_SECRET` and keep database credentials out of source control.
 - Put the API behind HTTPS and a reverse proxy/load balancer for public production use.
 - The API currently uses a single 24-hour bearer token; there is no refresh-token or password-reset flow.
+- Optional authenticator-based two-step verification (TOTP) can be enabled in Account Security. Secrets are encrypted at rest using a key derived from `JWT_SECRET`; keep that secret stable or existing authenticator setups will need to be reset. Save the authenticator setup secret securely so it can be restored if the authenticator device is lost.
 - Amounts are integer minor units; the API does not perform currency conversion.
 - The legacy Python implementation remains in the repository; this Go service is isolated in `go-backend/` and defaults to a separate `cardapp_go` database. Existing Python records are not automatically migrated. See [MIGRATION.md](MIGRATION.md) for the one-time, read-only-source importer.
 

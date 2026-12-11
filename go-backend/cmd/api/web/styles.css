@@ -235,3 +235,34 @@ button, input, select { max-width: 100%; }
   .report-filters label { min-width: 100%; }
   .report-filters button { width: 100%; }
 }
+
+
+.security-panel { display: grid; gap: 16px; }
+.security-status { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.security-status p { margin: 5px 0 0; }
+.security-note { margin: 0; font-size: 12px; }
+.mfa-secret {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 12px 14px;
+  border: 1px dashed var(--border, #cbd5e1);
+  border-radius: 10px;
+  font-size: 15px;
+  letter-spacing: .08em;
+}
+#security textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #dbe1ea);
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#auth-mfa-code { letter-spacing: .2em; }
+#security .inline-form { margin-top: 14px; }
+[hidden] { display: none !important; }
