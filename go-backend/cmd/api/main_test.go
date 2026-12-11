@@ -15,6 +15,29 @@ import (
     "github.com/golang-jwt/jwt/v5"
 )
 
+func TestWalletPhoneNormalization(t *testing.T) {
+	cases := map[string]string{
+		"0712345678": "254712345678",
+		"+254712345678": "254712345678",
+		"254712345678": "254712345678",
+		"0799 123 456": "254799123456",
+	}
+	for input, want := range cases {
+		if got := normalizeKenyaPhone(input); got != want { t.Errorf("normalizeKenyaPhone(%q)=%q, want %q", input, got, want) }
+	}
+	if !kenyaPhonePattern.MatchString(normalizeKenyaPhone("0712345678")) { t.Fatal("valid Kenyan phone should match") }
+	if kenyaPhonePattern.MatchString(normalizeKenyaPhone("0112345678")) { t.Fatal("unsupported phone prefix should not match") }
+}
+
+func TestWalletUsernameValidation(t *testing.T) {
+	for _, value := range []string{"dennis", "dennis_01", "user123"} {
+		if !usernamePattern.MatchString(value) { t.Errorf("expected %q to be valid", value) }
+	}
+	for _, value := range []string{"ab", "bad-name", "has space", "this_username_is_way_too_long"} {
+		if usernamePattern.MatchString(value) { t.Errorf("expected %q to be invalid", value) }
+	}
+}
+
 func TestSummaryCacheKeyIsUserScoped(t *testing.T) {
     if got, want := summaryCacheKey(42), "summary:42"; got != want { t.Fatalf("got %q, want %q", got, want) }
     if summaryCacheKey(42) == summaryCacheKey(43) { t.Fatal("different users must not share summary cache entries") }
@@ -86,6 +109,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if err := migrateControls(ctx, db); err != nil { t.Fatalf("migrate controls database: %v", err) }
 	if err := migrateMFA(ctx, db); err != nil { t.Fatalf("migrate MFA database: %v", err) }
 	if err := migrateWallet(ctx, db); err != nil { t.Fatalf("migrate wallet database: %v", err) }
+	if err := migratePaymentIdentity(ctx, db); err != nil { t.Fatalf("migrate wallet identity database: %v", err) }
 
 	a := &app{db: db, jwtKey: []byte(strings.Repeat("integration-secret-", 2))}
 	mux := http.NewServeMux()
