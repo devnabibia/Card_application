@@ -339,3 +339,33 @@ button, input, select { max-width: 100%; }
   .wallet-limit-summary{font-size:12px}
   .device-sessions{padding:14px 0}
 }
+
+
+/* Cardspace visual polish: preserve the navy and blue identity. */
+:root {
+  --cs-ink: #172033;
+  --cs-navy: #111b2c;
+  --cs-blue: #526fe8;
+  --cs-blue-hover: #405bd0;
+  --cs-border: #e7ebf2;
+  --cs-muted: #7e899d;
+}
+.primary { background:var(--cs-blue); box-shadow:0 1px 2px #263b8a1a; }
+.primary:hover { background:var(--cs-blue-hover); }
+.primary:focus-visible,.secondary:focus-visible,.nav-link:focus-visible,
+.icon-button:focus-visible,.mini-action:focus-visible {
+  outline:3px solid #7895f866; outline-offset:2px;
+}
+.stat-card,.admin-panel,.table-wrap,.inline-form {
+  border-color:var(--cs-border);
+}
+.stat-card { box-shadow:0 2px 8px #17203308; transition:border-color .18s ease,box-shadow .18s ease; }
+.stat-card:hover { border-color:#d8e0f3; box-shadow:0 5px 16px #1720330d; }
+.card-tile { box-shadow:0 5px 16px #10182718; }
+.card-tile.system { background:linear-gradient(135deg,#526fe8,#7187ec); }
+.nav-link.active { background:#202d43; box-shadow:inset 3px 0 #8da4ff; }
+.table-wrap { box-shadow:0 2px 8px #17203305; }
+th { background:#fafbfe; }
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after { scroll-behavior:auto!important; transition:none!important; animation:none!important; }
+}
