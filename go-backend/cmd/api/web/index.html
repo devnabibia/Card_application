@@ -138,7 +138,7 @@
           </article>
           <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers. Download a receipt for any posted transfer.</p></div></div>
           <p id="wallet-limit-summary" class="muted wallet-limit-summary">Loading wallet limits…</p>
-          <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th><th>Receipt</th></tr></thead><tbody id="wallet-history"><tr><td colspan="7" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>ID</th><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th><th>Receipt</th></tr></thead><tbody id="wallet-history"><tr><td colspan="8" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
           <article class="admin-panel wallet-disputes-panel">
             <div class="section-heading"><div><h3>Report a transfer problem</h3><p class="muted">Submit a dispute for a transfer shown in your wallet activity.</p></div></div>
             <form id="wallet-dispute-form" class="inline-form wallet-form">
@@ -246,7 +246,7 @@
             <article class="stat-card"><span class="stat-label">Open risk alerts</span><strong id="metric-risks">—</strong><small>Require review</small></article>
           </div>
           <div class="admin-grid">
-            <article class="admin-panel"><h3>User access</h3><p class="muted">Promote trusted accounts to administrator.</p><div class="table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Change role</th></tr></thead><tbody id="admin-users"><tr><td colspan="3" class="empty-state">Loading…</td></tr></tbody></table></div></article>
+            <article class="admin-panel"><h3>User access</h3><p class="muted">Promote trusted accounts to administrator.</p><div class="table-wrap"><table><thead><tr><th>ID</th><th>User</th><th>Role</th><th>Change role</th></tr></thead><tbody id="admin-users"><tr><td colspan="4" class="empty-state">Loading…</td></tr></tbody></table></div></article>
             <article class="admin-panel"><h3>Set card spending limit</h3><p class="muted">Amounts use the same integer units as transactions.</p><form id="admin-limit-form" class="admin-form">
               <label>Card ID<input id="limit-card-id" type="number" min="1" required placeholder="Card ID"></label>
               <label>Limit amount<input id="limit-amount" type="number" min="1" step="1" required placeholder="e.g. 50000"></label>
