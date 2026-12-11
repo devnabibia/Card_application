@@ -117,6 +117,23 @@
             </article>
 
           </div>
+          <article class="admin-panel wallet-statement-panel">
+            <div class="section-heading"><div><h3>Wallet statements</h3><p class="muted">Choose a date range to review your posted Cardspace transfers.</p></div></div>
+            <div class="report-filters wallet-statement-filters">
+              <label>From<input id="wallet-statement-from" type="date" required></label>
+              <label>To<input id="wallet-statement-to" type="date" required></label>
+              <button id="wallet-statement-run" class="primary" type="button">Generate statement</button>
+              <button id="wallet-statement-export" class="secondary" type="button" disabled>Export CSV</button>
+            </div>
+            <div class="stats-grid report-summary wallet-statement-summary">
+              <article class="stat-card"><span class="stat-label">Opening balance</span><strong id="wallet-statement-opening">—</strong><small>At start of period</small></article>
+              <article class="stat-card"><span class="stat-label">Money sent</span><strong id="wallet-statement-sent">—</strong><small>Posted transfers</small></article>
+              <article class="stat-card"><span class="stat-label">Money received</span><strong id="wallet-statement-received">—</strong><small>Posted transfers</small></article>
+              <article class="stat-card"><span class="stat-label">Closing balance</span><strong id="wallet-statement-closing">—</strong><small>At end of period</small></article>
+            </div>
+            <div class="table-wrap"><table><thead><tr><th>Date</th><th>Reference</th><th>Direction</th><th>Other account</th><th>Memo</th><th class="amount-cell">Amount</th></tr></thead><tbody id="wallet-statement-rows"><tr><td colspan="6" class="empty-state">Choose dates and generate a statement.</td></tr></tbody></table></div>
+            <p id="wallet-statement-note" class="muted" aria-live="polite">Statements include posted internal Cardspace transfers only. Maximum date range: 366 days.</p>
+          </article>
           <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers.</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th></tr></thead><tbody id="wallet-history"><tr><td colspan="6" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
         </section>
