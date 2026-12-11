@@ -1,0 +1,38 @@
+name: Go checks
+
+on:
+  pull_request:
+    paths:
+      - "go-backend/**"
+      - ".github/workflows/go-checks.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "go-backend/**"
+      - ".github/workflows/go-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go-backend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Build API
+        run: go build ./cmd/api
