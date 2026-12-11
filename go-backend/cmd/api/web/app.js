@@ -129,10 +129,16 @@ function renderTransactionCardOptions() {
 async function refresh() { try { notice(""); await loadDashboard(); } catch (error) { notice(error.message); if (/token|unauthor/i.test(error.message)) signOut(); } }
 
 async function loadAdminDashboard() {
-  const [users, approvals, risks, audit] = await Promise.all([
+  const [users, approvals, risks, audit, metrics, securityEvents] = await Promise.all([
     api("/api/v1/admin/users"), api("/api/v1/admin/approvals"),
-    api("/api/v1/admin/risk-alerts"), api("/api/v1/admin/audit-logs")
+    api("/api/v1/admin/risk-alerts"), api("/api/v1/admin/audit-logs"),
+    api("/api/v1/admin/metrics"), api("/api/v1/admin/security-events")
   ]);
+  $("metric-users").textContent = metrics.registered_users ?? 0;
+  $("metric-cards").textContent = metrics.cards ?? 0;
+  $("metric-transactions").textContent = metrics.transactions ?? 0;
+  $("metric-risks").textContent = metrics.open_risk_alerts ?? 0;
+  $("admin-security-events").innerHTML = securityEvents.length ? securityEvents.map(e => "<tr><td><span class=\"role-pill\">" + safe(e.event_type) + "</span></td><td>" + safe(e.email) + "</td><td>" + safe(e.ip_address) + "</td><td>" + safe(date(e.created_at)) + "</td></tr>").join("") : '<tr><td colspan="4" class="empty-state">No sign-in events recorded.</td></tr>';
   $("admin-users").innerHTML = users.length ? users.map(u => `<tr><td>${safe(u.email)}</td><td><span class="role-pill">${safe(u.role)}</span></td><td><select data-user-role="${u.id}" aria-label="Role for ${safe(u.email)}"><option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option><option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option></select></td></tr>`).join("") : '<tr><td colspan="3" class="empty-state">No users found.</td></tr>';
   $("admin-approvals").innerHTML = approvals.length ? approvals.map(a => `<tr><td>#${a.id} · User ${a.user_id}<br><small>${safe(a.description)}</small></td><td>${money(a.amount)}</td><td><span class="role-pill">${safe(a.status)}</span></td><td>${a.status === "PENDING" ? `<div class="admin-actions"><button class="mini-action approve" data-approval="approve" data-id="${a.id}">Approve</button><button class="mini-action reject" data-approval="reject" data-id="${a.id}">Reject</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No approval requests.</td></tr>';
   $("admin-risks").innerHTML = risks.length ? risks.map(r => `<tr><td>${safe(r.message)}<br><small>User ${r.user_id} · Card ${r.card_id}</small></td><td><span class="severity ${safe(r.severity.toLowerCase())}">${safe(r.severity)}</span></td><td>${safe(r.status)}</td><td>${r.status === "OPEN" ? `<div class="admin-actions"><button class="mini-action" data-risk="REVIEWED" data-id="${r.id}">Reviewed</button><button class="mini-action reject" data-risk="DISMISSED" data-id="${r.id}">Dismiss</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No risk alerts.</td></tr>';
