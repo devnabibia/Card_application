@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [] };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -27,17 +27,17 @@ function authMode() {
   $("auth-mfa-code").required = state.mfaChallenge;
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals, trend, report] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report")
+  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers")
   ]);
-  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals;
+  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory;
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
   const hour = new Date().getHours(); $("greeting").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}`;
   $("active-count").textContent = summary.active_card_count ?? 0;
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report);
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report); renderWallet(wallet, walletHistory);
   $("mfa-status").textContent = user.mfa_enabled ? "Authenticator verification is active for this account." : "Authenticator verification is currently off.";
   $("mfa-status-pill").textContent = user.mfa_enabled ? "ENABLED" : "DISABLED";
   $("mfa-setup-button").hidden = Boolean(user.mfa_enabled);
@@ -49,6 +49,17 @@ async function loadDashboard() {
   if (isAdmin) await loadAdminDashboard();
 }
 
+function renderWallet(wallet, rows) {
+  $("wallet-balance").textContent = `KES ${money(wallet?.balance)}`;
+  $("wallet-history").innerHTML = rows.length ? rows.map(item => {
+    const sent = item.direction === "SENT";
+    return `<tr><td>${safe(item.reference)}</td><td><span class="role-pill">${safe(item.direction)}</span></td><td>${safe(item.counterparty)}</td><td>${safe(date(item.created_at))}</td><td class="amount-cell ${sent ? "wallet-debit" : "wallet-credit"}">${sent ? "−" : "+"}KES ${money(item.amount)}</td><td>${safe(item.status)}</td></tr>`;
+  }).join("") : '<tr><td colspan="6" class="empty-state">No wallet transfers yet.</td></tr>';
+}
+async function refreshWallet() {
+  const [wallet, rows] = await Promise.all([api("/api/v1/wallet"), api("/api/v1/wallet/transfers")]);
+  state.wallet = wallet; state.walletHistory = rows; renderWallet(wallet, rows);
+}
 function renderSpendingTrend(rows) {
   const container = $("spending-trend");
   const total = rows.reduce((sum, item) => sum + Number(item.amount || 0), 0);
@@ -200,6 +211,33 @@ async function loadAdminDashboard() {
 }
 
 async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; state.mfaChallenge = false; showAuth(); authMode(); } }
+$("wallet-refresh").addEventListener("click", async () => {
+  try { await refreshWallet(); notice("Wallet refreshed."); }
+  catch (error) { notice(error.message); }
+});
+$("wallet-send-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("wallet-send-button");
+  button.disabled = true;
+  try {
+    const requestKey = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function")
+      ? globalThis.crypto.randomUUID() : "wallet-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    const result = await api("/api/v1/wallet/transfers", {
+      method:"POST",
+      headers:{"Idempotency-Key":requestKey},
+      body:JSON.stringify({
+        recipient_email:$("wallet-recipient").value.trim(),
+        amount:Number($("wallet-amount").value),
+        memo:$("wallet-memo").value.trim()
+      })
+    });
+    $("wallet-send-form").reset();
+    notice(`Transfer ${result.reference} completed.`);
+    await refreshWallet();
+  } catch (error) { notice(error.message); }
+  finally { button.disabled = false; }
+});
+
 $("switch-auth").addEventListener("click", () => { state.register = !state.register; state.mfaChallenge = false; $("auth-mfa-code").value = ""; notice("", "auth-notice"); authMode(); });
 
 // Navigation is wired once, independently of the sign-in/register toggle.

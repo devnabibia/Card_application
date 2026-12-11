@@ -86,6 +86,7 @@ func main() {
 	if err = migrate(ctx, db); err != nil { log.Fatalf("database migration: %v", err) }
 	if err = migrateControls(ctx, db); err != nil { log.Fatalf("controls migration: %v", err) }
 	if err = migrateMFA(ctx, db); err != nil { log.Fatalf("MFA migration: %v", err) }
+	if err = migrateWallet(ctx, db); err != nil { log.Fatalf("wallet migration: %v", err) }
 
 	cache := redis.NewClient(&redis.Options{Addr:env("REDIS_ADDRESS","127.0.0.1:6379"), Password:os.Getenv("REDIS_PASSWORD")})
 	if err := cache.Ping(ctx).Err(); err != nil { log.Printf("Redis unavailable; continuing without cache: %v", err); cache = nil }
@@ -103,6 +104,9 @@ func main() {
 	mux.Handle("POST /api/v1/auth/mfa/enable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.enableMFA))))
 	mux.Handle("POST /api/v1/auth/mfa/disable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.disableMFA))))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
+	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
+	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
+	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
 	mux.Handle("GET /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.getCard)))
@@ -555,4 +559,4 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func cors(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("Access-Control-Allow-Origin",env("CORS_ORIGIN","*"));w.Header().Set("Access-Control-Allow-Headers","Authorization, Content-Type");w.Header().Set("Access-Control-Allow-Methods","GET, POST, PUT, DELETE, OPTIONS");if r.Method==http.MethodOptions{w.WriteHeader(http.StatusNoContent);return};next.ServeHTTP(w,r)})}
+func cors(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("Access-Control-Allow-Origin",env("CORS_ORIGIN","*"));w.Header().Set("Access-Control-Allow-Headers","Authorization, Content-Type, Idempotency-Key");w.Header().Set("Access-Control-Allow-Methods","GET, POST, PUT, DELETE, OPTIONS");if r.Method==http.MethodOptions{w.WriteHeader(http.StatusNoContent);return};next.ServeHTTP(w,r)})}

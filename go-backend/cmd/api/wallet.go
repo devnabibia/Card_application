@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"sort"
+	"strings"
+	"time"
+)
+
+type walletAccount struct {
+	ID int64 `json:"id"`
+	UserID int64 `json:"user_id"`
+	Currency string `json:"currency"`
+	Balance int64 `json:"balance"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type walletTransfer struct {
+	ID int64 `json:"id"`
+	Reference string `json:"reference"`
+	Direction string `json:"direction"`
+	Amount int64 `json:"amount"`
+	Currency string `json:"currency"`
+	Counterparty string `json:"counterparty"`
+	Memo string `json:"memo"`
+	Status string `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func migrateWallet(ctx context.Context, db *sql.DB) error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS wallet_accounts (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			user_id BIGINT NOT NULL UNIQUE,
+			currency CHAR(3) NOT NULL DEFAULT 'KES',
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			CONSTRAINT fk_wallet_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE RESTRICT
+		)`,
+		`CREATE TABLE IF NOT EXISTS wallet_transfers (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			reference VARCHAR(40) NOT NULL UNIQUE,
+			sender_account_id BIGINT NOT NULL,
+			recipient_account_id BIGINT NOT NULL,
+			amount BIGINT NOT NULL,
+			currency CHAR(3) NOT NULL DEFAULT 'KES',
+			memo VARCHAR(140) NOT NULL DEFAULT '',
+			status ENUM('POSTED','REVERSED') NOT NULL DEFAULT 'POSTED',
+			idempotency_key VARCHAR(100) NOT NULL,
+			request_hash CHAR(64) NOT NULL,
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE KEY unique_wallet_request(sender_account_id,idempotency_key),
+			INDEX idx_wallet_sender(sender_account_id,created_at),
+			INDEX idx_wallet_recipient(recipient_account_id,created_at),
+			CONSTRAINT fk_wallet_transfer_sender FOREIGN KEY(sender_account_id) REFERENCES wallet_accounts(id) ON DELETE RESTRICT,
+			CONSTRAINT fk_wallet_transfer_recipient FOREIGN KEY(recipient_account_id) REFERENCES wallet_accounts(id) ON DELETE RESTRICT,
+			CONSTRAINT chk_wallet_transfer_amount CHECK(amount > 0)
+		)`,
+		`CREATE TABLE IF NOT EXISTS wallet_entries (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			transfer_id BIGINT NOT NULL,
+			account_id BIGINT NOT NULL,
+			amount_signed BIGINT NOT NULL,
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE KEY unique_wallet_posting(transfer_id,account_id),
+			INDEX idx_wallet_entries_account(account_id,created_at),
+			CONSTRAINT fk_wallet_entry_transfer FOREIGN KEY(transfer_id) REFERENCES wallet_transfers(id) ON DELETE RESTRICT,
+			CONSTRAINT fk_wallet_entry_account FOREIGN KEY(account_id) REFERENCES wallet_accounts(id) ON DELETE RESTRICT
+		)`,
+	}
+	for _, statement := range statements {
+		if _, err := db.ExecContext(ctx, statement); err != nil { return err }
+	}
+	return nil
+}
+
+func (a *app) ensureWallet(ctx context.Context, tx *sql.Tx, userID int64) (int64, error) {
+	if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO wallet_accounts(user_id,currency) VALUES(?,'KES')", userID); err != nil { return 0, err }
+	var id int64
+	err := tx.QueryRowContext(ctx, "SELECT id FROM wallet_accounts WHERE user_id=?", userID).Scan(&id)
+	return id, err
+}
+
+func (a *app) walletBalance(w http.ResponseWriter, r *http.Request) {
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil { writeError(w, 500, "could not load wallet"); return }
+	defer tx.Rollback()
+	accountID, err := a.ensureWallet(r.Context(), tx, uid(r))
+	if err != nil { writeError(w, 500, "could not prepare wallet account"); return }
+	var balance int64
+	if err := tx.QueryRowContext(r.Context(), "SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries WHERE account_id=?", accountID).Scan(&balance); err != nil {
+		writeError(w, 500, "could not calculate wallet balance"); return
+	}
+	var created time.Time
+	if err := tx.QueryRowContext(r.Context(), "SELECT created_at FROM wallet_accounts WHERE id=?", accountID).Scan(&created); err != nil {
+		writeError(w, 500, "could not read wallet account"); return
+	}
+	if err := tx.Commit(); err != nil { writeError(w, 500, "could not load wallet"); return }
+	writeJSON(w, 200, walletAccount{ID:accountID, UserID:uid(r), Currency:"KES", Balance:balance, CreatedAt:created})
+}
+
+func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RecipientEmail string `json:"recipient_email"`
+		Amount int64 `json:"amount"`
+		Memo string `json:"memo"`
+	}
+	if !decode(w, r, &in) { return }
+	in.RecipientEmail = strings.ToLower(strings.TrimSpace(in.RecipientEmail))
+	in.Memo = strings.TrimSpace(in.Memo)
+	parsed, emailErr := mail.ParseAddress(in.RecipientEmail)
+	if emailErr != nil || parsed.Address != in.RecipientEmail || len(in.RecipientEmail) > 190 {
+		writeError(w, 400, "a valid recipient email is required"); return
+	}
+	if in.Amount < 1 || in.Amount > 70000 {
+		writeError(w, 400, "amount must be between KES 1 and KES 70,000"); return
+	}
+	if len(in.Memo) > 140 { writeError(w, 400, "memo must be 140 characters or fewer"); return }
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" || len(key) > 100 { writeError(w, 400, "a unique Idempotency-Key header is required"); return }
+
+	var recipientUserID int64
+	if err := a.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=?", in.RecipientEmail).Scan(&recipientUserID); err != nil {
+		if err == sql.ErrNoRows { writeError(w, 404, "Cardspace recipient not found"); return }
+		writeError(w, 500, "could not find recipient"); return
+	}
+	if recipientUserID == uid(r) { writeError(w, 400, "you cannot transfer money to your own wallet"); return }
+
+	hashInput := fmt.Sprintf("%d|%d|KES|%s", recipientUserID, in.Amount, in.Memo)
+	sum := sha256.Sum256([]byte(hashInput))
+	requestHash := hex.EncodeToString(sum[:])
+
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil { writeError(w, 500, "could not start transfer"); return }
+	defer tx.Rollback()
+
+	senderAccountID, err := a.ensureWallet(r.Context(), tx, uid(r))
+	if err != nil { writeError(w, 500, "could not prepare sender wallet"); return }
+	recipientAccountID, err := a.ensureWallet(r.Context(), tx, recipientUserID)
+	if err != nil { writeError(w, 500, "could not prepare recipient wallet"); return }
+
+	// Lock both account rows in a stable order so opposite-direction transfers cannot deadlock.
+	accountIDs := []int64{senderAccountID, recipientAccountID}
+	sort.Slice(accountIDs, func(i, j int) bool { return accountIDs[i] < accountIDs[j] })
+	for _, accountID := range accountIDs {
+		var lockedID int64
+		if err := tx.QueryRowContext(r.Context(), "SELECT id FROM wallet_accounts WHERE id=? FOR UPDATE", accountID).Scan(&lockedID); err != nil {
+			writeError(w, 500, "could not lock wallet accounts"); return
+		}
+	}
+
+	var existingID int64
+	var existingHash string
+	err = tx.QueryRowContext(r.Context(), "SELECT id,request_hash FROM wallet_transfers WHERE sender_account_id=? AND idempotency_key=?", senderAccountID, key).Scan(&existingID, &existingHash)
+	if err == nil {
+		if existingHash != requestHash { writeError(w, 409, "Idempotency-Key was already used for a different transfer"); return }
+		if err := tx.Commit(); err != nil { writeError(w, 500, "could not confirm previous transfer"); return }
+		a.writeWalletTransfer(w, r, existingID, uid(r), http.StatusOK)
+		return
+	}
+	if err != sql.ErrNoRows { writeError(w, 500, "could not check transfer request key"); return }
+
+	var balance int64
+	if err := tx.QueryRowContext(r.Context(), "SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries WHERE account_id=?", senderAccountID).Scan(&balance); err != nil {
+		writeError(w, 500, "could not check wallet balance"); return
+	}
+	if balance < in.Amount { writeError(w, 409, "insufficient wallet balance"); return }
+
+	reference := fmt.Sprintf("CS-%d-%d", time.Now().UTC().Unix(), time.Now().UTC().Nanosecond())
+	result, err := tx.ExecContext(r.Context(), `INSERT INTO wallet_transfers(reference,sender_account_id,recipient_account_id,amount,currency,memo,status,idempotency_key,request_hash)
+		VALUES(?,?,?,?,'KES',?,'POSTED',?,?)`, reference, senderAccountID, recipientAccountID, in.Amount, in.Memo, key, requestHash)
+	if err != nil { writeError(w, 409, "transfer could not be created; retry with a new Idempotency-Key"); return }
+	transferID, err := result.LastInsertId()
+	if err != nil { writeError(w, 500, "could not identify transfer"); return }
+	if _, err := tx.ExecContext(r.Context(), "INSERT INTO wallet_entries(transfer_id,account_id,amount_signed) VALUES(?,?,?)", transferID, senderAccountID, -in.Amount); err != nil {
+		writeError(w, 500, "could not post sender ledger entry"); return
+	}
+	if _, err := tx.ExecContext(r.Context(), "INSERT INTO wallet_entries(transfer_id,account_id,amount_signed) VALUES(?,?,?)", transferID, recipientAccountID, in.Amount); err != nil {
+		writeError(w, 500, "could not post recipient ledger entry"); return
+	}
+	if err := tx.Commit(); err != nil { writeError(w, 500, "transfer could not be committed"); return }
+	a.audit(r, "WALLET_TRANSFER_POSTED", "WALLET_TRANSFER", transferID, fmt.Sprintf(`{"amount":%d,"currency":"KES","reference":%q}`, in.Amount, reference))
+	a.writeWalletTransfer(w, r, transferID, uid(r), http.StatusCreated)
+}
+
+func (a *app) writeWalletTransfer(w http.ResponseWriter, r *http.Request, transferID, viewerID int64, status int) {
+	var item walletTransfer
+	err := a.db.QueryRowContext(r.Context(), `SELECT t.id,t.reference,
+		CASE WHEN t.sender_account_id=viewer.id THEN 'SENT' ELSE 'RECEIVED' END,
+		t.amount,t.currency,
+		CASE WHEN t.sender_account_id=viewer.id THEN recipient.email ELSE sender.email END,
+		t.memo,t.status,t.created_at
+		FROM wallet_transfers t
+		JOIN wallet_accounts viewer ON (viewer.id=t.sender_account_id OR viewer.id=t.recipient_account_id) AND viewer.user_id=?
+		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
+		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		WHERE t.id=? LIMIT 1`, viewerID, transferID).Scan(&item.ID,&item.Reference,&item.Direction,&item.Amount,&item.Currency,&item.Counterparty,&item.Memo,&item.Status,&item.CreatedAt)
+	if err != nil { writeError(w, 500, "transfer was posted but could not be loaded"); return }
+	writeJSON(w, status, item)
+}
+
+func (a *app) walletHistory(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
+		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
+		t.amount,t.currency,
+		CASE WHEN mine.id=t.sender_account_id THEN recipient.email ELSE sender.email END,
+		t.memo,t.status,t.created_at
+		FROM wallet_transfers t
+		JOIN wallet_accounts mine ON (mine.id=t.sender_account_id OR mine.id=t.recipient_account_id) AND mine.user_id=?
+		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
+		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		ORDER BY t.created_at DESC,t.id DESC LIMIT 100`, uid(r))
+	if err != nil { writeError(w, 500, "could not load wallet history"); return }
+	defer rows.Close()
+	out := []walletTransfer{}
+	for rows.Next() {
+		var item walletTransfer
+		if err := rows.Scan(&item.ID,&item.Reference,&item.Direction,&item.Amount,&item.Currency,&item.Counterparty,&item.Memo,&item.Status,&item.CreatedAt); err != nil {
+			writeError(w, 500, "could not read wallet history"); return
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil { writeError(w, 500, "could not finish wallet history"); return }
+	writeJSON(w, 200, out)
+}

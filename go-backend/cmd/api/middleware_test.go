@@ -43,7 +43,7 @@ func TestCORSPreflight(t *testing.T) {
 	if nextCalled {
 		t.Fatal("preflight request should not reach the next handler")
 	}
-	if got := recorder.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, Content-Type" {
+	if got := recorder.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, Content-Type, Idempotency-Key" {
 		t.Errorf("allow headers = %q", got)
 	}
 }

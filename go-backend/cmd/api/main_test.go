@@ -85,6 +85,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if err := migrate(ctx, db); err != nil { t.Fatalf("migrate test database: %v", err) }
 	if err := migrateControls(ctx, db); err != nil { t.Fatalf("migrate controls database: %v", err) }
 	if err := migrateMFA(ctx, db); err != nil { t.Fatalf("migrate MFA database: %v", err) }
+	if err := migrateWallet(ctx, db); err != nil { t.Fatalf("migrate wallet database: %v", err) }
 
 	a := &app{db: db, jwtKey: []byte(strings.Repeat("integration-secret-", 2))}
 	mux := http.NewServeMux()
@@ -94,6 +95,9 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mux.Handle("POST /api/v1/auth/mfa/enable", a.auth(http.HandlerFunc(a.enableMFA)))
 	mux.Handle("POST /api/v1/auth/mfa/disable", a.auth(http.HandlerFunc(a.disableMFA)))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
+	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
+	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
+	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
 	mux.Handle("GET /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.getCard)))
@@ -113,6 +117,15 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	call := func(method, path, body, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" { req.Header.Set("Authorization", "Bearer "+token) }
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	callWithKey := func(method, path, body, token, key string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Idempotency-Key", key)
 		if token != "" { req.Header.Set("Authorization", "Bearer "+token) }
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
@@ -222,6 +235,23 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	otherToken := otherData["access_token"].(string)
 	otherUser := otherData["user"].(map[string]any)
 	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", int64(otherUser["id"].(float64)))
+	defer func() {
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM wallet_entries WHERE transfer_id IN (
+			SELECT id FROM wallet_transfers WHERE sender_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))
+			OR recipient_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))
+		) OR account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))`,
+			userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)))
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM wallet_transfers WHERE sender_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))
+			OR recipient_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))`,
+			userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)))
+		_, _ = db.ExecContext(context.Background(), "DELETE FROM wallet_accounts WHERE user_id IN (?,?)", userID, int64(otherUser["id"].(float64)))
+	}()
+	wallet := call(http.MethodGet, "/api/v1/wallet", "", token)
+	if wallet.Code != http.StatusOK || !strings.Contains(wallet.Body.String(), `"currency":"KES"`) { t.Fatalf("wallet creation failed: %d %s", wallet.Code, wallet.Body.String()) }
+	otherWallet := call(http.MethodGet, "/api/v1/wallet", "", otherToken)
+	if otherWallet.Code != http.StatusOK { t.Fatalf("recipient wallet creation failed: %d %s", otherWallet.Code, otherWallet.Body.String()) }
+	insufficient := callWithKey(http.MethodPost, "/api/v1/wallet/transfers", fmt.Sprintf(`{"recipient_email":%q,"amount":100,"memo":"test"}`, otherEmail), token, "wallet-test-"+suffix)
+	if insufficient.Code != http.StatusConflict || !strings.Contains(insufficient.Body.String(), "insufficient wallet balance") { t.Fatalf("wallet must reject unfunded transfer: %d %s", insufficient.Code, insufficient.Body.String()) }
 	crossUser := call(http.MethodGet, fmt.Sprintf("/api/v1/cards/%d", cardID), "", otherToken)
 	if crossUser.Code != http.StatusNotFound { t.Fatalf("cross-user card access status=%d, want 404", crossUser.Code) }
 	crossUserReport := call(http.MethodGet, "/api/v1/transactions/report?from="+time.Now().UTC().Format("2006-01-02")+"&to="+time.Now().UTC().Format("2006-01-02"), "", otherToken)
