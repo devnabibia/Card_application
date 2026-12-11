@@ -184,3 +184,15 @@ button, input, select { max-width: 100%; }
   .mobile-navigation summary { display:none; }
   .mobile-navigation-panel { display:contents; }
 }
+
+
+.trend-panel{margin:18px 0 24px;padding:20px 22px;background:#fff;border:1px solid #e8edf3;border-radius:16px}
+.trend-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
+.trend-heading h3{margin:0 0 4px;font-size:16px}.trend-heading>strong{font-size:20px}
+.spending-trend{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px;align-items:end;min-height:150px}
+.trend-day{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.trend-day>strong{font-size:11px;color:#65738a;white-space:nowrap}
+.trend-track{height:92px;width:min(100%,44px);display:flex;align-items:flex-end;background:#f0f4f8;border-radius:8px;overflow:hidden}
+.trend-track span{display:block;width:100%;min-height:4px;background:#496baf;border-radius:7px 7px 2px 2px}
+.trend-day small{font-size:11px;color:#718096}
+@media(max-width:520px){.trend-panel{padding:16px 12px}.spending-trend{gap:6px}.trend-day>strong{font-size:9px}.trend-track{height:76px}.trend-day small{font-size:10px}}
