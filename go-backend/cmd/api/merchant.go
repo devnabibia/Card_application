@@ -118,10 +118,12 @@ func (a *app) payMerchant(w http.ResponseWriter, r *http.Request) {
 	if err == sql.ErrNoRows { writeError(w,404,"merchant account not found"); return }
 	if err != nil { writeError(w,500,"could not load merchant account"); return }
 	if merchantUserID == uid(r) { writeError(w,400,"you cannot pay your own merchant account"); return }
+	memo := strings.TrimSpace(in.Memo)
+	if memo == "" { memo = "Merchant payment" } else if len(memo) <= 120 { memo = "Merchant payment: " + memo }
 	payload, err := json.Marshal(map[string]any{
 		"recipient_email": merchantEmail,
 		"amount": in.Amount,
-		"memo": strings.TrimSpace(in.Memo),
+		"memo": memo,
 		"pin": in.PIN,
 	})
 	if err != nil { writeError(w,500,"could not prepare merchant payment"); return }
