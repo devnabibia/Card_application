@@ -146,6 +146,10 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mfaLogin := call(http.MethodPost, "/api/v1/auth/login", fmt.Sprintf(`{"email":%q,"password":"integration-password","mfa_code":%q}`, email, code), "")
 	if mfaLogin.Code != http.StatusOK { t.Fatalf("MFA login status=%d body=%s", mfaLogin.Code, mfaLogin.Body.String()) }
 	token = decodeJSON(mfaLogin)["access_token"].(string)
+	secondMFAAttempt := call(http.MethodPost, "/api/v1/auth/login", fmt.Sprintf(`{"email":%q,"password":"integration-password","mfa_code":%q}`, email, code), "")
+	if secondMFAAttempt.Code != http.StatusUnauthorized {
+		t.Fatalf("second use of the same authenticator code status=%d, want 401", secondMFAAttempt.Code)
+	}
 	userData, _ := regData["user"].(map[string]any)
 	userID := int64(userData["id"].(float64))
 	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", userID)
