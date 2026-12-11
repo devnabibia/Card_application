@@ -105,6 +105,28 @@
               <p class="muted security-note">QR codes identify your Cardspace account. Review the recipient and amount before confirming a payment.</p>
             </article>
           </div>
+          <div class="wallet-qr-grid">
+            <article class="admin-panel">
+              <h3>Your Cardspace payment details</h3>
+              <p class="muted">Set a unique username and a Kenyan phone number so people can find you without your email.</p>
+              <form id="wallet-profile-form" class="inline-form wallet-form">
+                <label>Username<input id="wallet-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" placeholder="e.g. dennis_01"></label>
+                <label>Phone number<input id="wallet-phone" type="tel" placeholder="0712345678 or 254712345678"></label>
+                <button class="primary" type="submit">Save payment details</button>
+              </form>
+              <form id="wallet-recipient-lookup" class="inline-form wallet-form">
+                <label>Find a recipient by username or phone<input id="wallet-recipient-identifier" type="text" placeholder="@username or 0712345678" required></label>
+                <button class="secondary" type="submit">Find recipient</button>
+              </form>
+            </article>
+            <article class="admin-panel">
+              <h3>M-Pesa deposits and withdrawals</h3>
+              <p class="muted">Connect your Cardspace wallet to M-Pesa using Safaricom Daraja.</p>
+              <div class="wallet-mpesa-status"><strong>Not connected</strong><span>Daraja credentials required</span></div>
+              <div class="wallet-qr-actions"><button class="secondary" type="button" disabled>Deposit with M-Pesa</button><button class="secondary" type="button" disabled>Withdraw to M-Pesa</button></div>
+              <p class="muted security-note">These actions remain disabled until Cardspace's own Daraja credentials, callback verification and payout approval are configured. No real payment is being simulated.</p>
+            </article>
+          </div>
           <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers.</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th></tr></thead><tbody id="wallet-history"><tr><td colspan="6" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
         </section>
