@@ -60,7 +60,7 @@ When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port 
 
 ## Web interface
 
-The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description search, the transaction summary, and an administrator dashboard for user roles, spending limits, approvals, risk alerts, and audit history. The admin dashboard is visible only to accounts with the `ADMIN` role. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
+The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description and date search, CSV export, date-range spending reports with card/day breakdowns, and an administrator dashboard for user roles, spending limits, approvals, risk alerts, security events, and audit history. The admin dashboard is visible only to accounts with the `ADMIN` role. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
 
 ## Migrating existing data
 
@@ -85,6 +85,7 @@ All endpoints are under `/api/v1`. Send JSON and use `Authorization: Bearer <tok
 | GET | `/api/v1/transactions` | List transactions; optional `?keyword=` |
 | POST | `/api/v1/transactions` | Create transaction |
 | GET | `/api/v1/transactions/summary` | Spending summary |
+| GET | `/api/v1/transactions/report?from=YYYY-MM-DD&to=YYYY-MM-DD` | Date-range report totals, per-card breakdown and daily totals (maximum 367 calendar days) |
 
 ### Register
 ```json
