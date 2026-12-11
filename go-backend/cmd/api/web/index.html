@@ -67,9 +67,10 @@
       <div class="main-content">
         <header class="topbar">
           <div><p class="eyebrow">CARD MANAGEMENT</p><h1 id="greeting">Overview</h1></div>
-          <div class="topbar-right"><span class="secure-pill"><i></i> Secure workspace</span><div class="profile-dot small" id="top-avatar">U</div></div>
+          <div class="topbar-right"><span class="secure-pill"><i></i> Secure workspace</span><button id="notification-toggle" class="notification-toggle" type="button" aria-label="Open notifications">♢<span id="notification-count" hidden>0</span></button><div class="profile-dot small" id="top-avatar">U</div></div>
         </header>
         <div id="app-notice" class="notice app-notice" role="status"></div>
+        <section id="notifications-panel" class="admin-panel notifications-panel" hidden><div class="section-heading"><div><h2>Notifications</h2><p class="muted">Your wallet and account activity.</p></div><button id="notifications-mark-all" class="secondary" type="button">Mark all read</button></div><div id="notifications-list" class="notifications-list"><p class="empty-state">Loading notifications…</p></div></section>
 
         <section id="overview" class="section">
           <div class="section-heading"><div><h2>At a glance</h2><p class="muted">A quick summary of your card activity.</p></div><button id="refresh" class="secondary">↻ Refresh</button></div>
@@ -93,6 +94,7 @@
               <label>Recipient email, username or phone<input id="wallet-recipient" type="text" autocomplete="off" maxlength="190" placeholder="@username, 0712345678 or email" required></label>
               <label>Amount (KES)<input id="wallet-amount" type="number" min="1" max="70000" step="1" placeholder="e.g. 500" required></label>
               <label>Note (optional)<input id="wallet-memo" type="text" maxlength="140" placeholder="What is this for?"></label>
+              <label>Transaction PIN<input id="wallet-pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit PIN" required></label>
               <button id="wallet-send-button" class="primary" type="submit">Send money</button>
             </form><p class="muted security-note">Transfers move funds only between Cardspace wallets.</p></article>
           </div>
@@ -158,6 +160,7 @@
         <section id="security" class="section">
           <div class="section-heading"><div><h2>Account security</h2><p class="muted">Protect sign-ins with an authenticator app.</p></div></div>
           <article class="admin-panel security-panel">
+            <div class="pin-security"><div><strong>Wallet transaction PIN</strong><p id="wallet-pin-status" class="muted">Checking transaction PIN…</p></div><form id="wallet-pin-form" class="inline-form"><label id="wallet-pin-current-label" hidden>Current PIN<input id="wallet-pin-current" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{6}" maxlength="6"></label><label>New six-digit PIN<input id="wallet-pin-new" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label><label>Confirm new PIN<input id="wallet-pin-confirm" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label><button id="wallet-pin-save" class="primary" type="submit">Set transaction PIN</button></form><p class="muted security-note">Five incorrect attempts temporarily lock the PIN for 15 minutes. Cardspace stores only a one-way password hash.</p></div>
             <div class="security-status"><div><strong>Two-step verification</strong><p id="mfa-status" class="muted">Checking account security…</p></div><span id="mfa-status-pill" class="role-pill">—</span></div>
             <button id="mfa-setup-button" class="primary" type="button">Set up authenticator</button>
             <div id="mfa-setup-details" hidden>

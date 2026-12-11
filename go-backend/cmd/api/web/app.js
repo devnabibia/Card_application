@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null, notifications: [], unreadNotifications: 0, hasWalletPIN: false };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -27,10 +27,10 @@ function authMode() {
   $("auth-mfa-code").required = state.mfaChallenge;
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile")
+  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile, pinStatus, notifications] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile"), api("/api/v1/wallet/pin"), api("/api/v1/notifications")
   ]);
-  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile;
+  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile; state.hasWalletPIN = Boolean(pinStatus.has_pin); state.notifications = notifications.items || []; state.unreadNotifications = notifications.unread_count || 0;
   $("wallet-username").value = walletProfile.username || "";
   $("wallet-phone").value = walletProfile.phone_number || "";
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
@@ -39,7 +39,7 @@ async function loadDashboard() {
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report); renderWallet(wallet, walletHistory);
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report); renderWallet(wallet, walletHistory); renderNotifications(); updatePINStatus();
   $("mfa-status").textContent = user.mfa_enabled ? "Authenticator verification is active for this account." : "Authenticator verification is currently off.";
   $("mfa-status-pill").textContent = user.mfa_enabled ? "ENABLED" : "DISABLED";
   $("mfa-setup-button").hidden = Boolean(user.mfa_enabled);
@@ -51,6 +51,9 @@ async function loadDashboard() {
   if (isAdmin) await loadAdminDashboard();
 }
 
+function updatePINStatus() { $("wallet-pin-status").textContent = state.hasWalletPIN ? "A transaction PIN is active. Enter your current PIN to change it." : "Set a six-digit PIN before making wallet transfers."; $("wallet-pin-current-label").hidden = !state.hasWalletPIN; $("wallet-pin-current").required = state.hasWalletPIN; $("wallet-pin-save").textContent = state.hasWalletPIN ? "Change transaction PIN" : "Set transaction PIN"; }
+function renderNotifications() { $("notification-count").textContent = state.unreadNotifications > 99 ? "99+" : String(state.unreadNotifications); $("notification-count").hidden = state.unreadNotifications === 0; $("notifications-list").innerHTML = state.notifications.length ? state.notifications.map(item => `<article class="notification-item ${item.read_at ? "" : "unread"}"><div><strong>${safe(item.title)}</strong><p>${safe(item.message)}</p><small>${safe(date(item.created_at))}${item.reference ? " · " + safe(item.reference) : ""}</small></div>${item.read_at ? "" : `<button type="button" class="mini-action" data-notification-read="${item.id}">Mark read</button>`}</article>`).join("") : '<p class="empty-state">You are all caught up.</p>'; }
+async function refreshNotifications() { const result = await api("/api/v1/notifications"); state.notifications = result.items || []; state.unreadNotifications = result.unread_count || 0; renderNotifications(); }
 function renderWallet(wallet, rows) {
   $("wallet-balance").textContent = `KES ${money(wallet?.balance)}`;
   $("wallet-history").innerHTML = rows.length ? rows.map(item => {
@@ -339,6 +342,10 @@ async function loadAdminDashboard() {
 
 async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; state.mfaChallenge = false; showAuth(); authMode(); } }
 $("wallet-show-qr").addEventListener("click", showMyPaymentQR);
+$("notification-toggle").addEventListener("click", async () => { const panel = $("notifications-panel"); panel.hidden = !panel.hidden; if (!panel.hidden) { try { await refreshNotifications(); } catch (error) { notice(error.message); } } });
+$("notifications-mark-all").addEventListener("click", async () => { try { await api("/api/v1/notifications/read-all", {method:"POST"}); await refreshNotifications(); } catch (error) { notice(error.message); } });
+$("notifications-list").addEventListener("click", async event => { const button = event.target.closest("[data-notification-read]"); if (!button) return; try { await api(`/api/v1/notifications/${button.dataset.notificationRead}/read`, {method:"POST"}); await refreshNotifications(); } catch (error) { notice(error.message); } });
+$("wallet-pin-form").addEventListener("submit", async event => { event.preventDefault(); const pin = $("wallet-pin-new").value; if (pin !== $("wallet-pin-confirm").value) { notice("The new PINs do not match."); return; } try { await api("/api/v1/wallet/pin", {method:"PUT",body:JSON.stringify({pin,current_pin:$("wallet-pin-current").value.trim()})}); state.hasWalletPIN = true; $("wallet-pin-form").reset(); updatePINStatus(); notice("Transaction PIN saved. You can now authorize wallet transfers."); } catch (error) { notice(error.message); } });
 $("wallet-scan-qr").addEventListener("click", startWalletQRScanner);
 $("wallet-stop-scan").addEventListener("click", stopWalletQRScanner);
 document.addEventListener("visibilitychange", () => { if (document.hidden) stopWalletQRScanner(); });
@@ -372,12 +379,14 @@ $("wallet-send-form").addEventListener("submit", async (event) => {
       body:JSON.stringify({
         recipient_identifier:$("wallet-recipient").value.trim(),
         amount:Number($("wallet-amount").value),
-        memo:$("wallet-memo").value.trim()
+        memo:$("wallet-memo").value.trim(),
+        pin:$("wallet-pin").value.trim()
       })
     });
     $("wallet-send-form").reset();
     notice(`Transfer ${result.reference} completed.`);
     await refreshWallet();
+    await refreshNotifications();
   } catch (error) { notice(error.message); }
   finally { button.disabled = false; }
 });

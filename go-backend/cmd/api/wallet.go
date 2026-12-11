@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 type walletAccount struct {
@@ -61,6 +63,27 @@ func migrateWallet(ctx context.Context, db *sql.DB) error {
 			CONSTRAINT fk_wallet_transfer_recipient FOREIGN KEY(recipient_account_id) REFERENCES wallet_accounts(id) ON DELETE RESTRICT,
 			CONSTRAINT chk_wallet_transfer_amount CHECK(amount > 0)
 		)`,
+		`CREATE TABLE IF NOT EXISTS wallet_security (
+			user_id BIGINT NOT NULL PRIMARY KEY,
+			pin_hash VARCHAR(255) NOT NULL,
+			failed_attempts INT NOT NULL DEFAULT 0,
+			locked_until TIMESTAMP NULL,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+			CONSTRAINT fk_wallet_security_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS notifications (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			user_id BIGINT NOT NULL,
+			kind VARCHAR(40) NOT NULL,
+			title VARCHAR(120) NOT NULL,
+			message VARCHAR(255) NOT NULL,
+			reference VARCHAR(40) NOT NULL DEFAULT '',
+			read_at TIMESTAMP NULL,
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			INDEX idx_notifications_user_created(user_id,created_at),
+			INDEX idx_notifications_user_read(user_id,read_at),
+			CONSTRAINT fk_notification_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+		)`,
 		`CREATE TABLE IF NOT EXISTS wallet_entries (
 			id BIGINT AUTO_INCREMENT PRIMARY KEY,
 			transfer_id BIGINT NOT NULL,
@@ -110,8 +133,10 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 		RecipientIdentifier string `json:"recipient_identifier"`
 		Amount int64 `json:"amount"`
 		Memo string `json:"memo"`
-	}
+		PIN string `json:"pin"`
+}
 	if !decode(w, r, &in) { return }
+	if err := a.verifyWalletPIN(r.Context(), uid(r), in.PIN); err != nil { writeError(w, http.StatusUnauthorized, err.Error()); return }
 	in.RecipientEmail = strings.ToLower(strings.TrimSpace(in.RecipientEmail))
 	in.RecipientIdentifier = strings.TrimSpace(in.RecipientIdentifier)
 	in.Memo = strings.TrimSpace(in.Memo)
@@ -205,6 +230,11 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := tx.ExecContext(r.Context(), "INSERT INTO wallet_entries(transfer_id,account_id,amount_signed) VALUES(?,?,?)", transferID, recipientAccountID, in.Amount); err != nil {
 		writeError(w, 500, "could not post recipient ledger entry"); return
+	}
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO notifications(user_id,kind,title,message,reference) VALUES(?,?,?,?,?),(?,?,?,?,?)`,
+		uid(r), "WALLET_TRANSFER_SENT", "Transfer sent", fmt.Sprintf("You sent KES %d to a Cardspace user.", in.Amount), reference,
+		recipientUserID, "WALLET_TRANSFER_RECEIVED", "Money received", fmt.Sprintf("You received KES %d from a Cardspace user.", in.Amount), reference); err != nil {
+		writeError(w, 500, "could not create transfer notifications"); return
 	}
 	if err := tx.Commit(); err != nil { writeError(w, 500, "transfer could not be committed"); return }
 	a.audit(r, "WALLET_TRANSFER_POSTED", "WALLET_TRANSFER", transferID, fmt.Sprintf(`{"amount":%d,"currency":"KES","reference":%q}`, in.Amount, reference))
@@ -321,4 +351,86 @@ func (a *app) walletHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := rows.Err(); err != nil { writeError(w, 500, "could not finish wallet history"); return }
 	writeJSON(w, 200, out)
+}
+
+
+type walletNotification struct {
+	ID int64 `json:"id"`
+	Kind string `json:"kind"`
+	Title string `json:"title"`
+	Message string `json:"message"`
+	Reference string `json:"reference"`
+	ReadAt *time.Time `json:"read_at"`
+	CreatedAt time.Time `json:"created_at"`
+}
+func validTransactionPIN(pin string) bool {
+	if len(pin) != 6 { return false }
+	for _, digit := range pin { if digit < '0' || digit > '9' { return false } }
+	return true
+}
+func (a *app) walletPIN(w http.ResponseWriter, r *http.Request) {
+	userID := uid(r)
+	if r.Method == http.MethodGet {
+		var exists bool
+		if err := a.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM wallet_security WHERE user_id=?)", userID).Scan(&exists); err != nil { writeError(w, 500, "could not check transaction PIN"); return }
+		writeJSON(w, 200, map[string]bool{"has_pin": exists}); return
+	}
+	var in struct { PIN string `json:"pin"`; CurrentPIN string `json:"current_pin"` }
+	if !decode(w, r, &in) { return }
+	if !validTransactionPIN(in.PIN) { writeError(w, 400, "transaction PIN must contain exactly six digits"); return }
+	var existingHash string
+	err := a.db.QueryRowContext(r.Context(), "SELECT pin_hash FROM wallet_security WHERE user_id=?", userID).Scan(&existingHash)
+	if err == nil {
+		if !validTransactionPIN(in.CurrentPIN) || bcrypt.CompareHashAndPassword([]byte(existingHash), []byte(in.CurrentPIN)) != nil { writeError(w, 401, "current transaction PIN is incorrect"); return }
+	} else if err != sql.ErrNoRows { writeError(w, 500, "could not verify current transaction PIN"); return }
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.PIN), bcrypt.DefaultCost)
+	if err != nil { writeError(w, 500, "could not secure transaction PIN"); return }
+	_, err = a.db.ExecContext(r.Context(), `INSERT INTO wallet_security(user_id,pin_hash,failed_attempts,locked_until) VALUES(?,?,0,NULL)
+		ON DUPLICATE KEY UPDATE pin_hash=VALUES(pin_hash),failed_attempts=0,locked_until=NULL`, userID, string(hash))
+	if err != nil { writeError(w, 500, "could not save transaction PIN"); return }
+	writeJSON(w, 200, map[string]string{"status":"saved","message":"Transaction PIN saved"})
+}
+func (a *app) verifyWalletPIN(ctx context.Context, userID int64, pin string) error {
+	if !validTransactionPIN(pin) { return fmt.Errorf("enter your six-digit transaction PIN") }
+	tx, err := a.db.BeginTx(ctx, nil); if err != nil { return fmt.Errorf("could not verify transaction PIN") }; defer tx.Rollback()
+	var hash string; var attempts int; var lockedUntil sql.NullTime
+	err = tx.QueryRowContext(ctx, "SELECT pin_hash,failed_attempts,locked_until FROM wallet_security WHERE user_id=? FOR UPDATE", userID).Scan(&hash,&attempts,&lockedUntil)
+	if err == sql.ErrNoRows { return fmt.Errorf("set up a transaction PIN in Account Security before sending money") }
+	if err != nil { return fmt.Errorf("could not verify transaction PIN") }
+	if lockedUntil.Valid && lockedUntil.Time.After(time.Now().UTC()) { return fmt.Errorf("transaction PIN is temporarily locked after repeated incorrect attempts; try again in 15 minutes") }
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(pin)) != nil {
+		attempts++
+		if attempts >= 5 { _, err = tx.ExecContext(ctx, "UPDATE wallet_security SET failed_attempts=0,locked_until=DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE) WHERE user_id=?", userID)
+		} else { _, err = tx.ExecContext(ctx, "UPDATE wallet_security SET failed_attempts=? WHERE user_id=?", attempts, userID) }
+		if err != nil { return fmt.Errorf("could not record transaction PIN attempt") }
+		if err = tx.Commit(); err != nil { return fmt.Errorf("could not verify transaction PIN") }
+		return fmt.Errorf("incorrect transaction PIN")
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE wallet_security SET failed_attempts=0,locked_until=NULL WHERE user_id=?", userID); err != nil { return fmt.Errorf("could not reset transaction PIN attempts") }
+	return tx.Commit()
+}
+func (a *app) listNotifications(w http.ResponseWriter, r *http.Request) {
+	var unread int
+	if err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL", uid(r)).Scan(&unread); err != nil { writeError(w, 500, "could not count notifications"); return }
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id,kind,title,message,reference,read_at,created_at FROM notifications WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 50", uid(r))
+	if err != nil { writeError(w, 500, "could not load notifications"); return }; defer rows.Close()
+	items := []walletNotification{}
+	for rows.Next() {
+		var item walletNotification; var readAt sql.NullTime
+		if err := rows.Scan(&item.ID,&item.Kind,&item.Title,&item.Message,&item.Reference,&readAt,&item.CreatedAt); err != nil { writeError(w, 500, "could not read notifications"); return }
+		if readAt.Valid { t := readAt.Time; item.ReadAt = &t }; items = append(items,item)
+	}
+	if err := rows.Err(); err != nil { writeError(w, 500, "could not finish notifications"); return }
+	writeJSON(w, 200, map[string]any{"items":items,"unread_count":unread})
+}
+func (a *app) markNotificationRead(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w,r); if !ok { return }
+	result, err := a.db.ExecContext(r.Context(), "UPDATE notifications SET read_at=COALESCE(read_at,UTC_TIMESTAMP()) WHERE id=? AND user_id=?", id, uid(r))
+	if err != nil { writeError(w, 500, "could not update notification"); return }
+	changed, _ := result.RowsAffected(); if changed == 0 { writeError(w, 404, "notification not found"); return }
+	writeJSON(w, 200, map[string]string{"status":"read"})
+}
+func (a *app) markAllNotificationsRead(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.db.ExecContext(r.Context(), "UPDATE notifications SET read_at=UTC_TIMESTAMP() WHERE user_id=? AND read_at IS NULL", uid(r)); err != nil { writeError(w, 500, "could not mark notifications as read"); return }
+	writeJSON(w, 200, map[string]string{"status":"read"})
 }

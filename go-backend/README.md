@@ -169,3 +169,14 @@ The Go API includes a KES-denominated internal wallet ledger for authenticated C
 Transfer requests require an `Idempotency-Key` header. Amounts are whole Kenyan shillings (KES), between KES 1 and KES 70,000 per transfer. The ledger posts equal-and-opposite debit and credit entries in one database transaction, locks both accounts in a stable order, rejects self-transfers and insufficient balances, and prevents reuse of an idempotency key for a different request.
 
 **Important:** This is an internal ledger foundation, not a live money service. Wallets start with a zero balance. There is currently no M-Pesa deposit/withdrawal, bank payout, cash-out, or live payment-provider settlement. Do not manually credit production wallets. Real-money funding and redemption must be integrated through an appropriately authorised payment provider and reviewed against applicable CBK requirements before public launch.
+
+
+### Transaction PIN and notifications
+
+- `GET /api/v1/wallet/pin` reports whether a transaction PIN is configured.
+- `PUT /api/v1/wallet/pin` creates a six-digit PIN; changing an existing PIN requires the current PIN.
+- Every wallet transfer requires the six-digit PIN. Five incorrect attempts trigger a 15-minute lock.
+- `GET /api/v1/notifications` returns the latest 50 account-scoped notifications and unread count.
+- `POST /api/v1/notifications/{id}/read` marks one notification as read; `POST /api/v1/notifications/read-all` marks all as read.
+- Posted internal transfers create sender and recipient notifications in the same database transaction as the ledger entries.
+- Notifications are in-app only; push and SMS delivery are not configured.
