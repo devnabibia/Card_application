@@ -39,6 +39,7 @@ type app struct {
 	cache *redis.Client
 	jwtKey []byte
 	authLimiter *rateLimiter
+	payflowSecret string
 }
 
 type claims struct {
@@ -92,16 +93,18 @@ func main() {
 	if err = migrateWallet(ctx, db); err != nil { log.Fatalf("wallet migration: %v", err) }
 	if err = migratePaymentIdentity(ctx, db); err != nil { log.Fatalf("wallet identity migration: %v", err) }
 	if err = migrateHardening(ctx, db); err != nil { log.Fatalf("wallet hardening migration: %v", err) }
+	if err = migratePayflowIdentity(ctx, db); err != nil { log.Fatalf("PayFlow identity migration: %v", err) }
 
 	cache := redis.NewClient(&redis.Options{Addr:env("REDIS_ADDRESS","127.0.0.1:6379"), Password:os.Getenv("REDIS_PASSWORD")})
 	if err := cache.Ping(ctx).Err(); err != nil { log.Printf("Redis unavailable; continuing without cache: %v", err); cache = nil }
 
 	key := os.Getenv("JWT_SECRET")
 	if len(key) < 32 { log.Fatal("JWT_SECRET must be set and contain at least 32 characters") }
-	a := &app{db:db, cache:cache, jwtKey:[]byte(key), authLimiter:newRateLimiter(12, 15*time.Minute)}
+	a := &app{db:db, cache:cache, jwtKey:[]byte(key), authLimiter:newRateLimiter(12, 15*time.Minute), payflowSecret:os.Getenv("PAYFLOW_SERVICE_SECRET")}
 	a.authLimiter.redis = cache
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
+	mux.HandleFunc("POST /internal/v1/payflow/dashboard", a.payflowDashboard)
 	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
 	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
 	mux.Handle("POST /api/v1/auth/logout", a.auth(http.HandlerFunc(a.logout)))
