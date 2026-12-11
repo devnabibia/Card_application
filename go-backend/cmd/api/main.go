@@ -111,8 +111,6 @@ func main() {
 	mux.Handle("GET /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
 	mux.Handle("PUT /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
 	mux.Handle("POST /api/v1/wallet/recipients/resolve", a.auth(http.HandlerFunc(a.resolveWalletRecipient)))
-	mux.Handle("POST /api/v1/wallet/mpesa/deposits", a.auth(http.HandlerFunc(a.mpesaUnavailable)))
-	mux.Handle("POST /api/v1/wallet/mpesa/withdrawals", a.auth(http.HandlerFunc(a.mpesaUnavailable)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
 	mux.Handle("GET /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.getCard)))
