@@ -27,10 +27,12 @@ function authMode() {
   $("auth-mfa-code").required = state.mfaChallenge;
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers")
+  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile")
   ]);
-  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory;
+  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile;
+  $("wallet-username").value = walletProfile.username || "";
+  $("wallet-phone").value = walletProfile.phone_number || "";
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
   const hour = new Date().getHours(); $("greeting").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}`;
   $("active-count").textContent = summary.active_card_count ?? 0;
