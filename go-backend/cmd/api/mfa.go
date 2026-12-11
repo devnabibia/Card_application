@@ -218,7 +218,7 @@ func (a *app) enableMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret, err := a.decryptMFASecret(encrypted.String)
-	if err != nil || !a.consumeTOTP(r, uid(r), secret, in.Code) {
+	if err != nil || !verifyTOTP(secret, in.Code, time.Now().UTC()) {
 		writeError(w, http.StatusUnauthorized, "authenticator code is invalid")
 		return
 	}
@@ -251,7 +251,7 @@ func (a *app) disableMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret, err := a.decryptMFASecret(encrypted.String)
-	if err != nil || !verifyTOTP(secret, in.Code, time.Now().UTC()) {
+	if err != nil || !a.consumeTOTP(r, uid(r), secret, in.Code) {
 		writeError(w, http.StatusUnauthorized, "authenticator code is invalid")
 		return
 	}
