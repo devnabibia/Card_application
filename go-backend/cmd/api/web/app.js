@@ -296,6 +296,9 @@ $("wallet-profile-form").addEventListener("submit", async (event) => {
 });
 $("wallet-send-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const recipient = $("wallet-recipient").value.trim();
+  const amount = Number($("wallet-amount").value);
+  if (!confirm(`Send KES ${money(amount)} to ${recipient}? This is an internal Cardspace wallet transfer.`)) return;
   const button = $("wallet-send-button");
   button.disabled = true;
   try {
