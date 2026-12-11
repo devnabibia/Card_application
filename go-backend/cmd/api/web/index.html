@@ -48,6 +48,7 @@
               <a class="nav-link active" href="#overview"><span>▦</span> Overview</a>
               <a class="nav-link" href="#cards"><span>▤</span> My cards</a>
               <a class="nav-link" href="#transactions"><span>↗</span> Transactions</a>
+              <a class="nav-link" href="#reports"><span>▥</span> Reports</a>
               <a class="nav-link" href="#approvals"><span>✓</span> My approvals</a>
               <a class="nav-link" id="admin-nav" href="#admin" hidden><span>⚙</span> Administration</a>
             </nav>
@@ -78,6 +79,23 @@
             <article class="stat-card"><span class="stat-label">Active card spending</span><strong id="active-spend">—</strong><small>Total recorded spending</small><span class="stat-icon violet">↗</span></article>
             <article class="stat-card"><span class="stat-label">Passive cards</span><strong id="passive-count">—</strong><small>Currently inactive</small><span class="stat-icon amber">◷</span></article>
             <article class="stat-card"><span class="stat-label">Passive card spending</span><strong id="passive-spend">—</strong><small>Historical spending</small><span class="stat-icon green">◌</span></article>
+          </div>
+        </section>
+
+        <section id="reports" class="section">
+          <div class="section-heading"><div><h2>Spending reports</h2><p class="muted">Review totals across a date range, broken down by card and day.</p></div></div>
+          <div class="report-filters">
+            <label>From<input id="report-from" type="date" required></label>
+            <label>To<input id="report-to" type="date" required></label>
+            <button id="run-report" class="primary" type="button">Run report</button>
+          </div>
+          <div class="stats-grid report-summary">
+            <article class="stat-card"><span class="stat-label">Total recorded spending</span><strong id="report-total">—</strong><small>For selected dates</small></article>
+            <article class="stat-card"><span class="stat-label">Transactions</span><strong id="report-count">—</strong><small>Recorded entries</small></article>
+          </div>
+          <div class="admin-grid">
+            <article class="admin-panel"><h3>Spending by card</h3><div class="table-wrap"><table><thead><tr><th>Card</th><th>Transactions</th><th class="amount-cell">Total</th></tr></thead><tbody id="report-by-card"><tr><td colspan="3" class="empty-state">Run a report to view results.</td></tr></tbody></table></div></article>
+            <article class="admin-panel"><h3>Daily spending</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Transactions</th><th class="amount-cell">Total</th></tr></thead><tbody id="report-by-day"><tr><td colspan="3" class="empty-state">Run a report to view results.</td></tr></tbody></table></div></article>
           </div>
         </section>
 
