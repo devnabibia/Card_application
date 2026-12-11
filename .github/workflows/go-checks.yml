@@ -37,5 +37,8 @@ jobs:
       - name: Run tests
         run: go test ./...
 
+      - name: Check dashboard JavaScript syntax
+        run: node --check cmd/api/web/app.js
+
       - name: Build API
         run: go build ./cmd/api
