@@ -334,8 +334,16 @@ func (a *app) reverseWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	if err!=nil { writeError(w,409,"a reversal already exists or could not be created"); return }
 	reversalID,err:=result.LastInsertId()
 	if err!=nil { writeError(w,500,"could not identify reversal"); return }
-	if _,err=tx.ExecContext(r.Context(),"INSERT INTO wallet_entries(transfer_id,account_id,amount_signed) VALUES(?,?,?),(?,?,?)",reversalID,recipientID,-amount,reversalID,senderID,amount); err!=nil {
+	posting,postErr:=tx.ExecContext(r.Context(),`INSERT INTO wallet_entries(transfer_id,account_id,amount_signed)
+		SELECT id,sender_account_id,-amount FROM wallet_transfers WHERE reversal_of=?
+		UNION ALL
+		SELECT id,recipient_account_id,amount FROM wallet_transfers WHERE reversal_of=?`,originalID,originalID)
+	if postErr!=nil {
 		writeError(w,500,"could not post reversal ledger entries"); return
+	}
+	postedRows,_:=posting.RowsAffected()
+	if postedRows!=2 {
+		writeError(w,500,"reversal ledger did not create exactly two postings"); return
 	}
 	if _,err=tx.ExecContext(r.Context(),"UPDATE wallet_transfers SET status='REVERSED' WHERE id=? AND status='POSTED'",originalID); err!=nil {
 		writeError(w,500,"could not mark original transfer reversed"); return
