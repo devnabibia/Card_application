@@ -51,6 +51,7 @@ type user struct {
 	Role string `json:"role"`
 	CreatedAt time.Time `json:"date_created"`
 	UpdatedAt time.Time `json:"date_modified"`
+	MFAEnabled bool `json:"mfa_enabled"`
 }
 
 type card struct {
@@ -98,9 +99,9 @@ func main() {
 	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
 	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
 	mux.Handle("POST /api/v1/auth/logout", a.auth(http.HandlerFunc(a.logout)))
-	mux.Handle("POST /api/v1/auth/mfa/setup", a.auth(http.HandlerFunc(a.setupMFA)))
-	mux.Handle("POST /api/v1/auth/mfa/enable", a.auth(http.HandlerFunc(a.enableMFA)))
-	mux.Handle("POST /api/v1/auth/mfa/disable", a.auth(http.HandlerFunc(a.disableMFA)))
+	mux.Handle("POST /api/v1/auth/mfa/setup", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.setupMFA))))
+	mux.Handle("POST /api/v1/auth/mfa/enable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.enableMFA))))
+	mux.Handle("POST /api/v1/auth/mfa/disable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.disableMFA))))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
@@ -257,7 +258,7 @@ func (a *app) auth(next http.Handler) http.Handler {
 func uid(r *http.Request) int64 { v,_:=r.Context().Value(userIDKey).(int64); return v }
 
 func (a *app) me(w http.ResponseWriter,r *http.Request) {
-	var u user; err:=a.db.QueryRowContext(r.Context(),"SELECT id,email,role,created_at,updated_at FROM users WHERE id=?",uid(r)).Scan(&u.ID,&u.Email,&u.Role,&u.CreatedAt,&u.UpdatedAt)
+	var u user; err:=a.db.QueryRowContext(r.Context(),"SELECT id,email,role,created_at,updated_at,mfa_enabled FROM users WHERE id=?",uid(r)).Scan(&u.ID,&u.Email,&u.Role,&u.CreatedAt,&u.UpdatedAt,&u.MFAEnabled)
 	if err!=nil { writeError(w,404,"user not found"); return }; writeJSON(w,200,u)
 }
 func (a *app) listCards(w http.ResponseWriter,r *http.Request) {
