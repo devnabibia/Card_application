@@ -20,6 +20,7 @@ type payflowProxyRequest struct {
 	Method  string          `json:"method"`
 	Path    string          `json:"path"`
 	Body    json.RawMessage `json:"body"`
+	IdempotencyKey string `json:"idempotency_key"`
 }
 
 var payflowSubjectPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -119,5 +120,6 @@ func (a *app) payflowProxy(w http.ResponseWriter, r *http.Request) {
 	if err != nil { writeError(w, http.StatusBadRequest, "invalid Cardspace operation"); return }
 	proxied.Header.Set("Authorization", "Bearer "+token)
 	proxied.Header.Set("Content-Type", "application/json")
+	if in.IdempotencyKey != "" { proxied.Header.Set("Idempotency-Key", in.IdempotencyKey) }
 	a.customerHandler.ServeHTTP(w, proxied)
 }
