@@ -164,6 +164,7 @@ The Go API includes a KES-denominated internal wallet ledger for authenticated C
 - `GET /api/v1/wallet/profile` reads the signed-in user's wallet username and phone number.
 - `PUT /api/v1/wallet/profile` saves a unique username and/or Kenyan phone number.
 - `POST /api/v1/wallet/recipients/resolve` resolves a username or registered phone number to a Cardspace account for recipient lookup.
+- `GET /api/v1/wallet/statements?from=YYYY-MM-DD&to=YYYY-MM-DD` returns an authenticated, date-filtered statement with opening/closing balances, sent/received totals, and up to 5,000 posted transfers.
 
 Transfer requests require an `Idempotency-Key` header. Amounts are whole Kenyan shillings (KES), between KES 1 and KES 70,000 per transfer. The ledger posts equal-and-opposite debit and credit entries in one database transaction, locks both accounts in a stable order, rejects self-transfers and insufficient balances, and prevents reuse of an idempotency key for a different request.
 
