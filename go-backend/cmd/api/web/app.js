@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, searchTimer: null };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, searchTimer: null, transactionRequestKey: null };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -201,8 +201,10 @@ $("cancel-transaction").addEventListener("click", () => { $("transaction-form").
 $("transaction-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const requestKey = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : "cs-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    if (!state.transactionRequestKey) state.transactionRequestKey = (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") ? globalThis.crypto.randomUUID() : "cs-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    const requestKey = state.transactionRequestKey;
     const result = await api("/api/v1/transactions", { method:"POST", headers:{"Idempotency-Key":requestKey}, body:JSON.stringify({ card_id:Number($("transaction-card").value), amount:Number($("transaction-amount").value), description:$("transaction-description").value.trim() }) });
+    state.transactionRequestKey = null;
     $("transaction-form").reset(); $("transaction-form").hidden = true;
     notice(result?.status === "PENDING" ? "Spending limit reached. Your request was sent for administrator approval." : "Transaction recorded."); await refresh();
   } catch(error) { notice(error.message); }
