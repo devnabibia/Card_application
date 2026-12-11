@@ -130,11 +130,12 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	var recipientUserID int64
 	var lookupErr error
 	if strings.Contains(identifier, "@") {
-		parsed, emailErr := mail.ParseAddress(identifier)
-		if emailErr != nil || parsed.Address != strings.ToLower(identifier) {
+		normalizedEmail := strings.ToLower(identifier)
+		parsed, emailErr := mail.ParseAddress(normalizedEmail)
+		if emailErr != nil || parsed.Address != normalizedEmail {
 			writeError(w, 400, "enter a valid email, username or registered phone number"); return
 		}
-		lookupErr = a.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=?", strings.ToLower(identifier)).Scan(&recipientUserID)
+		lookupErr = a.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=?", normalizedEmail).Scan(&recipientUserID)
 	} else {
 		phone := normalizeKenyaPhone(identifier)
 		if kenyaPhonePattern.MatchString(phone) {
