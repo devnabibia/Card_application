@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -151,10 +152,15 @@ func (a *app) consumeTOTP(r *http.Request, userID int64, secret, code string) bo
 			step, userID, step,
 		)
 		if err != nil {
+			log.Printf("MFA replay guard update failed for user %d: %v", userID, err)
 			return false
 		}
 		changed, err := result.RowsAffected()
-		return err == nil && changed == 1
+		if err != nil || changed != 1 {
+			log.Printf("MFA code was already used or could not be consumed for user %d (changed=%d, err=%v)", userID, changed, err)
+			return false
+		}
+		return true
 	}
 	return false
 }
