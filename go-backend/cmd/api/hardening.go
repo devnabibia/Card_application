@@ -377,26 +377,47 @@ func (a *app) adminWalletRiskEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) walletReconciliation(w http.ResponseWriter, r *http.Request) {
-	rows,err:=a.db.QueryContext(r.Context(),`SELECT t.id,t.reference,t.amount,
-		(SELECT COUNT(*) FROM wallet_entries e WHERE e.transfer_id=t.id),
-		COALESCE((SELECT SUM(e.amount_signed) FROM wallet_entries e WHERE e.transfer_id=t.id),0)
-		FROM wallet_transfers t
-		WHERE t.status IN ('POSTED','REVERSED') AND (
-			(SELECT COUNT(*) FROM wallet_entries e WHERE e.transfer_id=t.id)<>2 OR
-			COALESCE((SELECT SUM(e.amount_signed) FROM wallet_entries e WHERE e.transfer_id=t.id),0)<>0 OR
-			(SELECT COUNT(*) FROM wallet_entries e WHERE e.transfer_id=t.id AND
-				((e.account_id=t.sender_account_id AND e.amount_signed=-t.amount) OR (e.account_id=t.recipient_account_id AND e.amount_signed=t.amount)))<>2
-		)
-		ORDER BY t.created_at DESC LIMIT 500`)
-	if err!=nil { writeError(w,500,"could not reconcile wallet ledger"); return }; defer rows.Close()
+	type transfer struct {
+		ID int64
+		Reference string
+		Amount int64
+		SenderID int64
+		RecipientID int64
+	}
+	rows,err:=a.db.QueryContext(r.Context(),"SELECT id,reference,amount,sender_account_id,recipient_account_id FROM wallet_transfers WHERE status IN ('POSTED','REVERSED') ORDER BY created_at DESC LIMIT 500")
+	if err!=nil { writeError(w,500,"could not reconcile wallet ledger"); return }
+	transfers:=[]transfer{}
+	for rows.Next() {
+		var v transfer
+		if err:=rows.Scan(&v.ID,&v.Reference,&v.Amount,&v.SenderID,&v.RecipientID); err!=nil { rows.Close(); writeError(w,500,"could not read transfers for reconciliation"); return }
+		transfers=append(transfers,v)
+	}
+	if err:=rows.Err(); err!=nil { rows.Close(); writeError(w,500,"could not finish reading transfers"); return }
+	rows.Close()
 	type issue struct { TransferID int64 `json:"transfer_id"`; Reference string `json:"reference"`; Amount int64 `json:"amount"`; EntryCount int64 `json:"entry_count"`; Difference int64 `json:"difference"` }
 	issues:=[]issue{}
-	for rows.Next(){ var v issue; if err:=rows.Scan(&v.TransferID,&v.Reference,&v.Amount,&v.EntryCount,&v.Difference); err!=nil { writeError(w,500,"could not read reconciliation results"); return }; issues=append(issues,v) }
-	if err:=rows.Err(); err!=nil { writeError(w,500,"could not finish reconciliation"); return }
-	var transfers,entries int64
-	if err:=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*) FROM wallet_transfers WHERE status='POSTED'").Scan(&transfers); err!=nil { writeError(w,500,"could not count wallet transfers"); return }
-	if err:=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*) FROM wallet_entries").Scan(&entries); err!=nil { writeError(w,500,"could not count wallet entries"); return }
-	writeJSON(w,200,map[string]any{"status":map[bool]string{true:"ISSUES_FOUND",false:"BALANCED"}[len(issues)>0],"posted_transfers":transfers,"ledger_entries":entries,"issue_count":len(issues),"issues":issues,"checked_at":time.Now().UTC()})
+	for _,transfer:=range transfers {
+		entries,err:=a.db.QueryContext(r.Context(),"SELECT account_id,amount_signed FROM wallet_entries WHERE transfer_id=?",transfer.ID)
+		if err!=nil { writeError(w,500,"could not read ledger entries for reconciliation"); return }
+		var count,valid int64
+		var difference int64
+		for entries.Next() {
+			var accountID,amountSigned int64
+			if err:=entries.Scan(&accountID,&amountSigned); err!=nil { entries.Close(); writeError(w,500,"could not scan ledger entries"); return }
+			count++
+			difference+=amountSigned
+			if (accountID==transfer.SenderID && amountSigned == -transfer.Amount) || (accountID==transfer.RecipientID && amountSigned == transfer.Amount) { valid++ }
+		}
+		if err:=entries.Err(); err!=nil { entries.Close(); writeError(w,500,"could not finish reading ledger entries"); return }
+		entries.Close()
+		if count!=2 || difference!=0 || valid!=2 {
+			issues=append(issues,issue{TransferID:transfer.ID,Reference:transfer.Reference,Amount:transfer.Amount,EntryCount:count,Difference:difference})
+		}
+	}
+	var postedTransfers,ledgerEntries int64
+	if err:=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*) FROM wallet_transfers WHERE status='POSTED'").Scan(&postedTransfers); err!=nil { writeError(w,500,"could not count wallet transfers"); return }
+	if err:=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*) FROM wallet_entries").Scan(&ledgerEntries); err!=nil { writeError(w,500,"could not count wallet entries"); return }
+	writeJSON(w,200,map[string]any{"status":map[bool]string{true:"ISSUES_FOUND",false:"BALANCED"}[len(issues)>0],"posted_transfers":postedTransfers,"ledger_entries":ledgerEntries,"issue_count":len(issues),"issues":issues,"checked_at":time.Now().UTC()})
 }
 
 func (a *app) walletRiskCheck(ctx context.Context, tx *sql.Tx, userID, transferID, senderAccountID, amount int64) error {
