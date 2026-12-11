@@ -87,6 +87,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
 	mux.Handle("GET /api/v1/transactions/{id}", a.auth(http.HandlerFunc(a.getTransaction)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
+	mux.Handle("GET /api/v1/transactions/report", a.auth(http.HandlerFunc(a.spendingReport)))
 	mux.Handle("POST /api/v1/approvals", a.auth(http.HandlerFunc(a.requestApproval)))
 	mux.Handle("GET /api/v1/approvals", a.auth(http.HandlerFunc(a.listMyApprovals)))
 	mux.Handle("PUT /api/v1/admin/cards/{id}/limit", a.adminOnly(http.HandlerFunc(a.setCardLimit)))
@@ -160,6 +161,15 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	summary := call(http.MethodGet, "/api/v1/transactions/summary", "", token)
 	if summary.Code != http.StatusOK || !strings.Contains(summary.Body.String(), `"active_card_total_spending":1200`) { t.Fatalf("summary failed: %d %s", summary.Code, summary.Body.String()) }
 
+	report := call(http.MethodGet, "/api/v1/transactions/report?from="+time.Now().UTC().Format("2006-01-02")+"&to="+time.Now().UTC().Format("2006-01-02"), "", token)
+	if report.Code != http.StatusOK || !strings.Contains(report.Body.String(), `"total_amount":1200`) || !strings.Contains(report.Body.String(), `"card_label":"Travel"`) {
+		t.Fatalf("spending report failed: %d %s", report.Code, report.Body.String())
+	}
+	invalidReport := call(http.MethodGet, "/api/v1/transactions/report?from=bad", "", token)
+	if invalidReport.Code != http.StatusBadRequest { t.Fatalf("invalid report date status=%d, want 400", invalidReport.Code) }
+	oversizedReport := call(http.MethodGet, "/api/v1/transactions/report?from=2020-01-01&to=2022-01-01", "", token)
+	if oversizedReport.Code != http.StatusBadRequest { t.Fatalf("oversized report range status=%d, want 400", oversizedReport.Code) }
+
 	// Admin-configured spending limits turn over-limit transactions into approval requests.
 	if _, err := db.ExecContext(context.Background(), "UPDATE users SET role='ADMIN' WHERE id=?", userID); err != nil { t.Fatal(err) }
 	limit := call(http.MethodPut, fmt.Sprintf("/api/v1/admin/cards/%d/limit", cardID), `{"limit_amount":1500,"period":"DAILY"}`, token)
@@ -182,6 +192,10 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", int64(otherUser["id"].(float64)))
 	crossUser := call(http.MethodGet, fmt.Sprintf("/api/v1/cards/%d", cardID), "", otherToken)
 	if crossUser.Code != http.StatusNotFound { t.Fatalf("cross-user card access status=%d, want 404", crossUser.Code) }
+	crossUserReport := call(http.MethodGet, "/api/v1/transactions/report?from="+time.Now().UTC().Format("2006-01-02")+"&to="+time.Now().UTC().Format("2006-01-02"), "", otherToken)
+	if crossUserReport.Code != http.StatusOK || !strings.Contains(crossUserReport.Body.String(), `"total_amount":0`) || strings.Contains(crossUserReport.Body.String(), `"card_label":"Travel"`) {
+		t.Fatalf("cross-user report leaked data: %d %s", crossUserReport.Code, crossUserReport.Body.String())
+	}
 
 	deleted := call(http.MethodDelete, fmt.Sprintf("/api/v1/cards/%d", cardID), "", token)
 	if deleted.Code != http.StatusOK { t.Fatalf("delete card status=%d body=%s", deleted.Code, deleted.Body.String()) }

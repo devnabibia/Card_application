@@ -107,6 +107,7 @@ func main() {
 	mux.Handle("POST /api/v1/cards/{id}/deactivate", a.auth(http.HandlerFunc(a.deactivateCard)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
 	mux.Handle("GET /api/v1/transactions/trend", a.auth(http.HandlerFunc(a.transactionTrend)))
+	mux.Handle("GET /api/v1/transactions/report", a.auth(http.HandlerFunc(a.spendingReport)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
 	mux.Handle("GET /api/v1/transactions/{id}", a.auth(http.HandlerFunc(a.getTransaction)))
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))

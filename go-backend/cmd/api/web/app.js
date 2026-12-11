@@ -25,8 +25,8 @@ function authMode() {
   $("auth-password").setAttribute("minlength", state.register ? "8" : "1");
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals, trend] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend")
+  const [user, cards, summary, transactions, approvals, trend, report] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report")
   ]);
   state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals;
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
@@ -35,7 +35,7 @@ async function loadDashboard() {
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend);
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report);
   const isAdmin = user.role === "ADMIN";
   $("admin-nav").hidden = !isAdmin;
   $("admin").hidden = !isAdmin;
@@ -58,6 +58,34 @@ function renderSpendingTrend(rows) {
   }).join("");
 }
 
+function renderSpendingReport(report) {
+  $("report-total").textContent = money(report.total_amount);
+  $("report-count").textContent = Number(report.transaction_count || 0).toLocaleString();
+  $("report-by-card").innerHTML = report.by_card.length ? report.by_card.map(item =>
+    `<tr><td>${safe(item.card_label)}<br><small>${safe(item.card_no)}</small></td><td>${money(item.transaction_count)}</td><td class="amount-cell">${money(item.total_amount)}</td></tr>`
+  ).join("") : '<tr><td colspan="3" class="empty-state">No cards found for this account.</td></tr>';
+  $("report-by-day").innerHTML = report.by_day.length ? report.by_day.map(item =>
+    `<tr><td>${safe(item.date)}</td><td>${money(item.transaction_count)}</td><td class="amount-cell">${money(item.total_amount)}</td></tr>`
+  ).join("") : '<tr><td colspan="3" class="empty-state">No daily activity in this period.</td></tr>';
+}
+async function loadSpendingReport() {
+  const from = $("report-from").value;
+  const to = $("report-to").value;
+  if (!from || !to) { notice("Choose both report dates."); return; }
+  try {
+    const report = await api("/api/v1/transactions/report?" + new URLSearchParams({ from, to }));
+    renderSpendingReport(report);
+    notice(`Report loaded for ${from} to ${to}.`);
+  } catch (error) { notice(error.message); }
+}
+function initializeReportDates() {
+  const today = new Date();
+  const start = new Date(today);
+  start.setDate(start.getDate() - 29);
+  const inputDate = value => `${value.getFullYear()}-${String(value.getMonth()+1).padStart(2,"0")}-${String(value.getDate()).padStart(2,"0")}`;
+  $("report-from").value = inputDate(start);
+  $("report-to").value = inputDate(today);
+}
 function renderCards() {
   $("cards-list").innerHTML = state.cards.length ? state.cards.map(card => {
     const system = card.label.toUpperCase() === "SYSTEM CARD";
@@ -147,7 +175,8 @@ async function loadAdminDashboard() {
 }
 
 async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; showAuth(); } }
-$("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); authMode(); });
+$("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); initializeReportDates();
+authMode(); });
 
 // Navigation is wired once, independently of the sign-in/register toggle.
 const mobileNavigation = document.querySelector(".mobile-navigation");
@@ -184,6 +213,7 @@ $("auth-form").addEventListener("submit", async (event) => {
 });
 $("sign-out").addEventListener("click", signOut);
 $("refresh").addEventListener("click", refresh);
+$("run-report").addEventListener("click", loadSpendingReport);
 $("approval-refresh").addEventListener("click", async () => { try { const rows = await api("/api/v1/approvals"); state.approvals = rows; renderMyApprovals(rows); notice("Approval requests refreshed."); } catch (error) { notice(error.message); } });
 $("show-card-form").addEventListener("click", () => { $("card-form").hidden = false; $("card-label").focus(); });
 $("cancel-card").addEventListener("click", () => { $("card-form").reset(); $("card-form").hidden = true; });
