@@ -29,6 +29,7 @@
           <form id="auth-form">
             <label>Email address<input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
             <label>Password<input id="auth-password" type="password" autocomplete="current-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required></label>
+            <label id="auth-mfa-label" hidden>Authenticator code<input id="auth-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code"></label>
             <button class="primary full" id="auth-submit" type="submit">Sign in <span>→</span></button>
           </form>
           <p class="auth-switch"><span id="switch-copy">New to Cardspace?</span> <button id="switch-auth" class="text-button" type="button">Create an account</button></p>
@@ -49,6 +50,7 @@
               <a class="nav-link" href="#cards"><span>▤</span> My cards</a>
               <a class="nav-link" href="#transactions"><span>↗</span> Transactions</a>
               <a class="nav-link" href="#reports"><span>▥</span> Reports</a>
+              <a class="nav-link" href="#security"><span>♙</span> Security</a>
               <a class="nav-link" href="#approvals"><span>✓</span> My approvals</a>
               <a class="nav-link" id="admin-nav" href="#admin" hidden><span>⚙</span> Administration</a>
             </nav>
@@ -97,6 +99,30 @@
             <article class="admin-panel"><h3>Spending by card</h3><div class="table-wrap"><table><thead><tr><th>Card</th><th>Transactions</th><th class="amount-cell">Total</th></tr></thead><tbody id="report-by-card"><tr><td colspan="3" class="empty-state">Run a report to view results.</td></tr></tbody></table></div></article>
             <article class="admin-panel"><h3>Daily spending</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Transactions</th><th class="amount-cell">Total</th></tr></thead><tbody id="report-by-day"><tr><td colspan="3" class="empty-state">Run a report to view results.</td></tr></tbody></table></div></article>
           </div>
+        </section>
+
+        <section id="security" class="section">
+          <div class="section-heading"><div><h2>Account security</h2><p class="muted">Protect sign-ins with an authenticator app.</p></div></div>
+          <article class="admin-panel security-panel">
+            <div class="security-status"><div><strong>Two-step verification</strong><p id="mfa-status" class="muted">Checking account security…</p></div><span id="mfa-status-pill" class="role-pill">—</span></div>
+            <button id="mfa-setup-button" class="primary" type="button">Set up authenticator</button>
+            <div id="mfa-setup-details" hidden>
+              <p class="muted">Add a new account in Google Authenticator, Microsoft Authenticator, 1Password or another TOTP app. Enter this secret manually:</p>
+              <code id="mfa-secret" class="mfa-secret"></code>
+              <p class="muted">Provisioning URI</p>
+              <textarea id="mfa-uri" rows="3" readonly></textarea>
+              <form id="mfa-enable-form" class="inline-form">
+                <label>6-digit authenticator code<input id="mfa-enable-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+                <button class="primary" type="submit">Enable two-step verification</button>
+              </form>
+            </div>
+            <form id="mfa-disable-form" class="inline-form" hidden>
+              <label>Current password<input id="mfa-disable-password" type="password" autocomplete="current-password" required></label>
+              <label>Authenticator code<input id="mfa-disable-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+              <button class="secondary" type="submit">Disable two-step verification</button>
+            </form>
+            <p class="muted security-note">Your authenticator secret is encrypted in the database. Cardspace never needs your authenticator app password.</p>
+          </article>
         </section>
 
         <section id="cards" class="section">
