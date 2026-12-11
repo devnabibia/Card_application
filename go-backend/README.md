@@ -162,6 +162,6 @@ The Go API includes a KES-denominated internal wallet ledger for authenticated C
 - `GET /api/v1/wallet/transfers` returns the latest 100 incoming and outgoing internal transfers.
 - `POST /api/v1/wallet/transfers` sends an internal transfer to another registered Cardspace user by email.
 
-Transfer requests require an `Idempotency-Key` header. Amounts are whole Kenyan shillings (KES), between KES 1 and KES 500,000 per transfer. The ledger posts equal-and-opposite debit and credit entries in one database transaction, locks both accounts in a stable order, rejects self-transfers and insufficient balances, and prevents reuse of an idempotency key for a different request.
+Transfer requests require an `Idempotency-Key` header. Amounts are whole Kenyan shillings (KES), between KES 1 and KES 70,000 per transfer. The ledger posts equal-and-opposite debit and credit entries in one database transaction, locks both accounts in a stable order, rejects self-transfers and insufficient balances, and prevents reuse of an idempotency key for a different request.
 
 **Important:** This is an internal ledger foundation, not a live money service. Wallets start with a zero balance. There is currently no M-Pesa deposit/withdrawal, bank payout, cash-out, or live payment-provider settlement. Do not manually credit production wallets. Real-money funding and redemption must be integrated through an appropriately authorised payment provider and reviewed against applicable CBK requirements before public launch.
