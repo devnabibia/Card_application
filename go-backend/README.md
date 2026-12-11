@@ -64,7 +64,7 @@ The responsive web app is embedded into the Go binary and served from `/`. It su
 
 ## Encrypted automated database backups
 
-The repository includes a GitHub Actions workflow at `.github/workflows/database-backup.yml`. It runs daily at 02:30 UTC and can also be started manually from the Actions tab. Backups are compressed, encrypted with GPG AES-256, and uploaded as private workflow artifacts with a 30-day retention period.
+The repository includes a GitHub Actions workflow at `.github/workflows/database-backup.yml`. It runs daily at 02:30 UTC and can also be started manually from the Actions tab. Backups are compressed, encrypted with GPG AES-256, and uploaded as GitHub Actions artifacts with a 30-day retention period.
 
 Configure these repository Actions secrets before enabling the workflow:
 
@@ -75,7 +75,7 @@ Configure these repository Actions secrets before enabling the workflow:
 - `CARDSPACE_DB_PASSWORD`
 - `CARDSPACE_BACKUP_PASSPHRASE` (use a long, unique passphrase and store it separately; it is required to restore backups)
 
-The workflow does not print database credentials or the backup passphrase. Keep the repository access-restricted because workflow artifacts contain production data, even though the dump itself is encrypted. A restore drill is still required before treating these backups as a recovery guarantee. Railway-native scheduled backups are unavailable on the current workspace plan, so this workflow is the alternative.
+The workflow does not print database credentials or the backup passphrase. The Cardspace repository is currently public, so assume encrypted workflow artifacts may be accessible to other repository readers. The database dump is encrypted, but use a long, unique passphrase and keep it outside GitHub; if backups must be private, use a private repository or private external object storage. A restore drill is still required before treating these backups as a recovery guarantee. Railway-native scheduled backups are unavailable on the current workspace plan, so this workflow is the alternative.
 
 ## Migrating existing data
 
