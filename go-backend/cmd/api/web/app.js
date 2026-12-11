@@ -100,7 +100,8 @@ async function loadTransactions() {
   if (to) params.set("to", to);
   const query = params.toString();
   const rows = await api("/api/v1/transactions" + (query ? "?" + query : ""));
-  state.transactions = rows;\n  renderAnalytics(rows);
+  state.transactions = rows;
+  renderAnalytics(rows);
   renderTransactions(rows);
 }
 async function showTransactionDetails(id) {
