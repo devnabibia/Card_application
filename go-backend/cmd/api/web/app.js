@@ -103,7 +103,7 @@ function applyScannedPaymentQR(rawValue) {
 }
 async function startWalletQRScanner() {
   if (!("BarcodeDetector" in window) || !navigator.mediaDevices?.getUserMedia) {
-    notice("QR camera scanning is not supported in this browser. Use your phone camera to read the Cardspace QR, then enter the displayed email in Recipient email.");
+    notice("QR camera scanning is not supported in this browser. Use your phone camera to read the Cardspace QR, then enter the displayed email, username or phone number in Recipient.");
     return;
   }
   try {
@@ -294,14 +294,6 @@ $("wallet-profile-form").addEventListener("submit", async (event) => {
     notice("Your Cardspace payment details have been saved.");
   } catch (error) { notice(error.message); }
 });
-$("wallet-recipient-lookup").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  try {
-    const result = await api("/api/v1/wallet/recipients/resolve", { method:"POST", body:JSON.stringify({ identifier:$("wallet-recipient-identifier").value.trim() }) });
-    $("wallet-recipient").value = result.recipient_email; $("wallet-recipient").focus();
-    notice("Recipient found. Review the account and amount before sending.");
-  } catch (error) { notice(error.message); }
-});
 $("wallet-send-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = $("wallet-send-button");
@@ -313,7 +305,7 @@ $("wallet-send-form").addEventListener("submit", async (event) => {
       method:"POST",
       headers:{"Idempotency-Key":requestKey},
       body:JSON.stringify({
-        recipient_email:$("wallet-recipient").value.trim(),
+        recipient_identifier:$("wallet-recipient").value.trim(),
         amount:Number($("wallet-amount").value),
         memo:$("wallet-memo").value.trim()
       })
