@@ -215,12 +215,14 @@ func (a *app) writeWalletTransfer(w http.ResponseWriter, r *http.Request, transf
 	err := a.db.QueryRowContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN t.sender_account_id=viewer.id THEN 'SENT' ELSE 'RECEIVED' END,
 		t.amount,t.currency,
-		CASE WHEN t.sender_account_id=viewer.id THEN recipient.email ELSE sender.email END,
+		CASE WHEN t.sender_account_id=viewer.id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
 		t.memo,t.status,t.created_at
 		FROM wallet_transfers t
 		JOIN wallet_accounts viewer ON (viewer.id=t.sender_account_id OR viewer.id=t.recipient_account_id) AND viewer.user_id=?
 		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
 		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
+		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
 		WHERE t.id=? LIMIT 1`, viewerID, transferID).Scan(&item.ID,&item.Reference,&item.Direction,&item.Amount,&item.Currency,&item.Counterparty,&item.Memo,&item.Status,&item.CreatedAt)
 	if err != nil { writeError(w, 500, "transfer was posted but could not be loaded"); return }
 	writeJSON(w, status, item)
@@ -230,12 +232,14 @@ func (a *app) walletHistory(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
 		t.amount,t.currency,
-		CASE WHEN mine.id=t.sender_account_id THEN recipient.email ELSE sender.email END,
+		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
 		t.memo,t.status,t.created_at
 		FROM wallet_transfers t
 		JOIN wallet_accounts mine ON (mine.id=t.sender_account_id OR mine.id=t.recipient_account_id) AND mine.user_id=?
 		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
 		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
+		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
 		ORDER BY t.created_at DESC,t.id DESC LIMIT 100`, uid(r))
 	if err != nil { writeError(w, 500, "could not load wallet history"); return }
 	defer rows.Close()
