@@ -345,6 +345,9 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if reversal.Code!=http.StatusCreated || !strings.Contains(reversal.Body.String(),`"status":"REVERSED"`) { t.Fatalf("wallet reversal failed: %d %s",reversal.Code,reversal.Body.String()) }
 	secondReversal:=call(http.MethodPost,fmt.Sprintf("/api/v1/admin/wallet/transfers/%d/reverse",seedID),"",token)
 	if secondReversal.Code!=http.StatusConflict { t.Fatalf("second reversal status=%d, want 409",secondReversal.Code) }
+	var reversalID,reversalEntries int64
+	if err:=db.QueryRowContext(context.Background(),"SELECT id FROM wallet_transfers WHERE reversal_of=?",seedID).Scan(&reversalID); err!=nil { t.Fatalf("find reversal transfer: %v",err) }
+	if err:=db.QueryRowContext(context.Background(),"SELECT COUNT(*) FROM wallet_entries WHERE transfer_id=?",reversalID).Scan(&reversalEntries); err!=nil || reversalEntries!=2 { t.Fatalf("reversal ledger postings=%d err=%v reversal_id=%d",reversalEntries,err,reversalID) }
 	var originalStatus string
 	if err:=db.QueryRowContext(context.Background(),"SELECT status FROM wallet_transfers WHERE id=?",seedID).Scan(&originalStatus); err!=nil || originalStatus!="REVERSED" { t.Fatalf("original transfer status=%q err=%v",originalStatus,err) }
 	reconciliation:=call(http.MethodGet,"/api/v1/admin/wallet/reconciliation","",token)
