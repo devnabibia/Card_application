@@ -286,6 +286,22 @@ $("wallet-refresh").addEventListener("click", async () => {
   try { await refreshWallet(); notice("Wallet refreshed."); }
   catch (error) { notice(error.message); }
 });
+$("wallet-profile-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const profile = await api("/api/v1/wallet/profile", { method:"PUT", body:JSON.stringify({ username:$("wallet-username").value.trim(), phone_number:$("wallet-phone").value.trim() }) });
+    $("wallet-username").value = profile.username || ""; $("wallet-phone").value = profile.phone_number || "";
+    notice("Your Cardspace payment details have been saved.");
+  } catch (error) { notice(error.message); }
+});
+$("wallet-recipient-lookup").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const result = await api("/api/v1/wallet/recipients/resolve", { method:"POST", body:JSON.stringify({ identifier:$("wallet-recipient-identifier").value.trim() }) });
+    $("wallet-recipient").value = result.recipient_email; $("wallet-recipient").focus();
+    notice("Recipient found. Review the account and amount before sending.");
+  } catch (error) { notice(error.message); }
+});
 $("wallet-send-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = $("wallet-send-button");
