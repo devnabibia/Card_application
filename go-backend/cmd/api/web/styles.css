@@ -106,3 +106,77 @@ button, input, select { max-width: 100%; }
   .stat-card { min-height: 96px; }
   .transaction-filters label { flex-basis: 100%; }
 }
+
+/* Mobile-first navigation and card-based transaction list */
+.mobile-navigation { display: contents; }
+.mobile-navigation summary { display: none; }
+.mobile-navigation-panel { display: contents; }
+@media (max-width: 720px) {
+  .app-layout { display:block; }
+  .sidebar { position:sticky;top:0;z-index:30;width:100%;height:64px;min-height:64px;padding:0 14px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;border-bottom:1px solid #29364a;box-shadow:0 5px 18px #10182718; }
+  .sidebar .brand { padding:0;font-size:19px; }
+  .sidebar .brand-mark { width:34px;height:34px;border-radius:10px; }
+  .mobile-navigation { display:block;position:relative; }
+  .mobile-navigation summary { list-style:none;display:flex;width:44px;height:44px;padding:12px;border:1px solid #34435a;border-radius:11px;background:#1c2a40;flex-direction:column;justify-content:center;gap:5px;cursor:pointer; }
+  .mobile-navigation summary::-webkit-details-marker { display:none; }
+  .mobile-navigation summary span { height:2px;width:18px;background:#fff;border-radius:2px; }
+  .mobile-navigation-panel { display:none;position:fixed;top:64px;left:0;bottom:0;width:min(82vw,310px);padding:24px 16px;background:#111b2c;z-index:32;box-shadow:12px 0 35px #10182730;overflow-y:auto; }
+  .mobile-navigation[open] .mobile-navigation-panel { display:block; }
+  .mobile-navigation .nav-label { display:block;padding:0 12px;margin:8px 0 14px; }
+  .mobile-navigation nav { display:flex;flex-direction:column;gap:5px; }
+  .mobile-navigation .nav-link { display:flex;width:100%;min-height:48px;align-items:center;padding:13px 14px;margin:0;font-size:14px;border-radius:10px; }
+  .mobile-navigation .nav-link span { width:22px;font-size:17px; }
+  .sidebar-bottom { display:flex;margin:0;padding:0;border:0;gap:8px; }
+  .sidebar-bottom .profile-copy { display:none; }
+  .sidebar-bottom .icon-button { font-size:20px;padding:6px; }
+  .main-content { padding:22px 16px 24px; }
+  .topbar { align-items:center;padding-bottom:18px; }
+  .topbar h1 { font-size:25px; }
+  .section { margin-top:26px;scroll-margin-top:80px; }
+  .section-heading { align-items:flex-start;flex-wrap:wrap;gap:12px; }
+  .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr));gap:10px; }
+  .stat-card { min-height:120px;padding:15px;border-radius:14px; }
+  .stat-label { font-size:11px;line-height:1.4;max-width:82%; }
+  .stat-card strong { font-size:clamp(19px,5vw,25px);overflow-wrap:anywhere; }
+  .cards-grid,.admin-grid { grid-template-columns:minmax(0,1fr);gap:12px; }
+  .card-tile { min-height:164px;padding:20px;border-radius:15px; }
+  .inline-form { display:grid;grid-template-columns:minmax(0,1fr);gap:13px;padding:16px; }
+  .inline-form label { min-width:0;width:100%; }
+  .inline-form input,.inline-form select { width:100%;height:46px;font-size:14px; }
+  .inline-form button { width:100%;min-height:44px; }
+  .transaction-filters { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px; }
+  .transaction-filters label { min-width:0;width:100%;font-size:11px; }
+  .transaction-filters label:first-child { grid-column:1/-1; }
+  .transaction-filters input,.transaction-filters input[type=search] { min-width:0;width:100%;height:44px;font-size:14px; }
+  .transaction-filters button { grid-column:1/-1;min-height:42px; }
+  #transactions .table-wrap,#approvals .table-wrap { overflow:visible;background:transparent;border:0; }
+  #transactions table,#approvals table { display:block;min-width:0;width:100%; }
+  #transactions thead,#approvals thead { position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0; }
+  #transactions tbody,#approvals tbody { display:grid;gap:10px; }
+  #transactions tr,#approvals tr { display:grid;grid-template-columns:1fr 1fr;gap:0 12px;background:#fff;border:1px solid #e9edf4;border-radius:13px;padding:13px 15px;box-shadow:0 3px 12px #17203308; }
+  #transactions td,#approvals td { display:block;min-width:0;padding:6px 0;border:0;font-size:11px;overflow-wrap:anywhere; }
+  #transactions td:first-child,#approvals td:first-child { grid-column:1/-1;font-size:13px; }
+  #transactions td:nth-child(2)::before { content:"CARD";display:block;margin-bottom:5px;color:#9aa4b4;font-size:9px;font-weight:800;letter-spacing:.8px; }
+  #transactions td:nth-child(3)::before { content:"DATE";display:block;margin-bottom:5px;color:#9aa4b4;font-size:9px;font-weight:800;letter-spacing:.8px; }
+  #transactions td.amount-cell { text-align:right;align-self:end;font-size:13px; }
+  #approvals td:nth-child(2)::before { content:"CARD";display:block;margin-bottom:5px;color:#9aa4b4;font-size:9px;font-weight:800; }
+  #approvals td:nth-child(3)::before { content:"REQUESTED";display:block;margin-bottom:5px;color:#9aa4b4;font-size:9px;font-weight:800; }
+  #approvals td:nth-child(4)::before { content:"STATUS";display:block;margin-bottom:5px;color:#9aa4b4;font-size:9px;font-weight:800; }
+  #approvals td:nth-child(5) { grid-column:1/-1;border-top:1px solid #f0f2f6;margin-top:5px;padding-top:10px; }
+  .admin-panel { min-width:0;padding:14px; }
+  .admin-form { grid-template-columns:minmax(0,1fr); }
+  .admin-form input,.admin-form select { height:44px;font-size:14px; }
+  .transaction-dialog { width:calc(100% - 24px);max-height:calc(100dvh - 32px);padding:18px;border-radius:16px; }
+}
+@media(max-width:380px) {
+  .main-content { padding-left:12px;padding-right:12px; }
+  .sidebar { padding-left:12px;padding-right:12px; }
+  .stats-grid { gap:8px; }
+  .stat-card { padding:12px;min-height:112px; }
+  .stat-card strong { font-size:19px; }
+}
+@media(min-width:721px) {
+  .mobile-navigation { display:contents; }
+  .mobile-navigation summary { display:none; }
+  .mobile-navigation-panel { display:contents; }
+}

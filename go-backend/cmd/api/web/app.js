@@ -124,7 +124,13 @@ async function loadAdminDashboard() {
 }
 
 function signOut() { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; showAuth(); }
-$("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); authMode(); });
+$("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); document.querySelectorAll(".mobile-navigation .nav-link").forEach(link => {
+  link.addEventListener("click", () => {
+    document.querySelector(".mobile-navigation").open = false;
+    document.querySelectorAll(".mobile-navigation .nav-link").forEach(item => item.classList.toggle("active", item === link));
+  });
+});
+authMode(); });
 $("auth-form").addEventListener("submit", async (event) => {
   event.preventDefault(); notice("", "auth-notice"); $("auth-submit").disabled = true;
   try {
