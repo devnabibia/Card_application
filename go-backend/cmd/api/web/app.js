@@ -57,7 +57,8 @@ function renderSpendingTrend(rows) {
     </div>`;
   }).join("");
 }
-\nfunction renderCards() {
+
+function renderCards() {
   $("cards-list").innerHTML = state.cards.length ? state.cards.map(card => {
     const system = card.label.toUpperCase() === "SYSTEM CARD";
     return `<article class="card-tile ${system ? "system" : ""}">
