@@ -245,7 +245,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 			OR recipient_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))`,
 			userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)))
 		_, _ = db.ExecContext(context.Background(), "DELETE FROM wallet_accounts WHERE user_id IN (?,?)", userID, int64(otherUser["id"].(float64)))
-	}
+	}()
 	wallet := call(http.MethodGet, "/api/v1/wallet", "", token)
 	if wallet.Code != http.StatusOK || !strings.Contains(wallet.Body.String(), `"currency":"KES"`) { t.Fatalf("wallet creation failed: %d %s", wallet.Code, wallet.Body.String()) }
 	otherWallet := call(http.MethodGet, "/api/v1/wallet", "", otherToken)
