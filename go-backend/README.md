@@ -186,6 +186,16 @@ Transfer requests require an `Idempotency-Key` header. Amounts are whole Kenyan 
 **Important:** This is an internal ledger foundation, not a live money service. Wallets start with a zero balance. There is currently no M-Pesa deposit/withdrawal, bank payout, cash-out, or live payment-provider settlement. Do not manually credit production wallets. Real-money funding and redemption must be integrated through an appropriately authorised payment provider and reviewed against applicable CBK requirements before public launch.
 
 
+### Wallet security, disputes and operations
+
+- Wallet transfer limits default to KES 70,000 per transfer, KES 150,000 per day and KES 500,000 per week. `GET /api/v1/wallet/limits` returns the signed-in user's limits. Administrators can set per-user values with `PUT /api/v1/admin/wallets/{userID}/limits`.
+- New sign-ins are recorded as device sessions. `GET /api/v1/wallet/sessions` lists sessions and `DELETE /api/v1/wallet/sessions/{sessionID}` revokes one device. Signing out continues to revoke all sessions.
+- `GET /api/v1/wallet/transfers/{transferID}/receipt` returns an account-scoped receipt. The web interface provides Print / Save as PDF.
+- Users can submit and track transfer disputes with `POST /api/v1/wallet/disputes` and `GET /api/v1/wallet/disputes`. Administrators review them at `GET /api/v1/admin/wallet/disputes` and update status with `PUT /api/v1/admin/wallet/disputes/{id}`. A dispute does not automatically reverse a posted transfer.
+- Administrators can freeze or unfreeze a wallet with `PUT /api/v1/admin/wallets/{userID}/freeze` or `/unfreeze`. A frozen wallet cannot send or receive internal transfers.
+- Simple, explainable risk signals flag transfers of KES 50,000 or more and five or more transfers in a rolling ten-minute window. Review them at `GET /api/v1/admin/wallet/risk-events`. These heuristics are signals for review, not a guarantee of fraud detection.
+- `GET /api/v1/admin/wallet/reconciliation` checks posted transfers for missing or unbalanced ledger entries. Reconciliation reports inconsistencies; it does not silently modify financial records.
+
 ### Transaction PIN and notifications
 
 - `GET /api/v1/wallet/pin` reports whether a transaction PIN is configured.
