@@ -397,19 +397,18 @@ func (a *app) walletReconciliation(w http.ResponseWriter, r *http.Request) {
 	type issue struct { TransferID int64 `json:"transfer_id"`; Reference string `json:"reference"`; Amount int64 `json:"amount"`; EntryCount int64 `json:"entry_count"`; Difference int64 `json:"difference"` }
 	issues:=[]issue{}
 	for _,transfer:=range transfers {
-		entries,err:=a.db.QueryContext(r.Context(),"SELECT account_id,amount_signed FROM wallet_entries WHERE transfer_id=?",transfer.ID)
-		if err!=nil { writeError(w,500,"could not read ledger entries for reconciliation"); return }
-		var count,valid int64
-		var difference int64
-		for entries.Next() {
-			var accountID,amountSigned int64
-			if err:=entries.Scan(&accountID,&amountSigned); err!=nil { entries.Close(); writeError(w,500,"could not scan ledger entries"); return }
-			count++
-			difference+=amountSigned
-			if (accountID==transfer.SenderID && amountSigned == -transfer.Amount) || (accountID==transfer.RecipientID && amountSigned == transfer.Amount) { valid++ }
+		var count,valid,difference int64
+		if err:=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*) FROM wallet_entries WHERE transfer_id=?",transfer.ID).Scan(&count); err!=nil {
+			writeError(w,500,"could not count ledger entries for reconciliation"); return
 		}
-		if err:=entries.Err(); err!=nil { entries.Close(); writeError(w,500,"could not finish reading ledger entries"); return }
-		entries.Close()
+		if err:=a.db.QueryRowContext(r.Context(),"SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries WHERE transfer_id=?",transfer.ID).Scan(&difference); err!=nil {
+			writeError(w,500,"could not total ledger entries for reconciliation"); return
+		}
+		if err:=a.db.QueryRowContext(r.Context(),`SELECT COUNT(*) FROM wallet_entries WHERE transfer_id=? AND
+			((account_id=? AND amount_signed=?) OR (account_id=? AND amount_signed=?))`,
+			transfer.ID,transfer.SenderID,-transfer.Amount,transfer.RecipientID,transfer.Amount).Scan(&valid); err!=nil {
+			writeError(w,500,"could not validate ledger sides for reconciliation"); return
+		}
 		if count!=2 || difference!=0 || valid!=2 {
 			issues=append(issues,issue{TransferID:transfer.ID,Reference:transfer.Reference,Amount:transfer.Amount,EntryCount:count,Difference:difference})
 		}
