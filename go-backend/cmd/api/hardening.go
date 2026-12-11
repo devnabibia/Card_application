@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -109,7 +108,7 @@ func (a *app) setWalletLimits(w http.ResponseWriter, r *http.Request) {
 		Weekly int64 `json:"weekly_limit"`
 	}
 	if !decode(w, r, &in) { return }
-	if in.PerTransfer < 1 || in.PerTransfer > 70000 || in.Daily < in.PerTransfer || in.Weekly < in.Daily || in.Weekly > 50000000 {
+	if !validWalletLimits(in.PerTransfer,in.Daily,in.Weekly) {
 		writeError(w, http.StatusBadRequest, "limits must satisfy 1 <= per-transfer <= daily <= weekly <= 50,000,000 KES")
 		return
 	}
@@ -121,6 +120,16 @@ func (a *app) setWalletLimits(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "WALLET_LIMITS_UPDATED", "USER", userID, fmt.Sprintf(`{"per_transfer":%d,"daily":%d,"weekly":%d}`, in.PerTransfer, in.Daily, in.Weekly))
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": userID, "per_transfer_limit": in.PerTransfer, "daily_limit": in.Daily, "weekly_limit": in.Weekly})
+}
+
+func validWalletLimits(perTransfer,daily,weekly int64) bool {
+	return perTransfer >= 1 && perTransfer <= 70000 && daily >= perTransfer && weekly >= daily && weekly <= 50000000
+}
+
+func walletRiskSignal(amount,recent int64) (string,string) {
+	if amount >= 50000 { return "HIGH_VALUE_TRANSFER","MEDIUM" }
+	if recent >= 5 { return "TRANSFER_VELOCITY","HIGH" }
+	return "",""
 }
 
 func checkWalletTransferLimits(ctx context.Context, tx *sql.Tx, userID, accountID, amount int64) error {
@@ -308,15 +317,12 @@ func (a *app) walletReconciliation(w http.ResponseWriter, r *http.Request) {
 func (a *app) walletRiskCheck(ctx context.Context, tx *sql.Tx, userID, transferID, senderAccountID, amount int64) error {
 	var recent int64
 	if err:=tx.QueryRowContext(ctx,"SELECT COUNT(*) FROM wallet_transfers WHERE sender_account_id=? AND status='POSTED' AND created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 10 MINUTE)",senderAccountID).Scan(&recent); err!=nil { return err }
-	if amount >= 50000 {
-		_,err:=tx.ExecContext(ctx,"INSERT INTO wallet_risk_events(user_id,transfer_id,event_type,severity,details) VALUES(?,?,'HIGH_VALUE_TRANSFER','MEDIUM',?)",userID,transferID,fmt.Sprintf("Internal transfer of KES %d",amount))
-		return err
-	}
-	if recent >= 5 {
-		_,err:=tx.ExecContext(ctx,"INSERT INTO wallet_risk_events(user_id,transfer_id,event_type,severity,details) VALUES(?,?,'TRANSFER_VELOCITY','HIGH',?)",userID,transferID,fmt.Sprintf("%d transfers in a rolling 10-minute window",recent))
-		return err
-	}
-	return nil
+	eventType,severity:=walletRiskSignal(amount,recent)
+	if eventType=="" { return nil }
+	details:=fmt.Sprintf("Internal transfer of KES %d",amount)
+	if eventType=="TRANSFER_VELOCITY" { details=fmt.Sprintf("%d transfers in a rolling 10-minute window",recent) }
+	_,err:=tx.ExecContext(ctx,"INSERT INTO wallet_risk_events(user_id,transfer_id,event_type,severity,details) VALUES(?,?,?,?,?)",userID,transferID,eventType,severity,details)
+	return err
 }
 
 func parsePositiveID(value string) (int64,error) { return strconv.ParseInt(value,10,64) }
