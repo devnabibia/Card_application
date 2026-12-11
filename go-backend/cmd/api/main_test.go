@@ -54,7 +54,7 @@ func TestSummaryCacheKeyIsUserScoped(t *testing.T) {
 
 func TestTokenRoundTrip(t *testing.T) {
     a := &app{jwtKey: []byte(strings.Repeat("s", 32))}
-    token, err := a.token(17); if err != nil { t.Fatal(err) }
+    token, err := a.token(17, httptest.NewRequest(http.MethodPost, "/", nil)); if err != nil { t.Fatal(err) }
     parsed, err := jwt.ParseWithClaims(token, &claims{}, func(t *jwt.Token) (any, error) { return a.jwtKey, nil })
     if err != nil { t.Fatal(err) }
     got, ok := parsed.Claims.(*claims)
@@ -80,7 +80,7 @@ func TestAuthMiddleware(t *testing.T) {
     handler := a.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; if uid(r) != 9 { t.Errorf("uid = %d, want 9", uid(r)) }; w.WriteHeader(http.StatusNoContent) }))
     missing := httptest.NewRecorder(); handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/", nil))
     if missing.Code != http.StatusUnauthorized || called { t.Fatal("missing token must be rejected") }
-    token, err := a.token(9); if err != nil { t.Fatal(err) }
+    token, err := a.token(9, httptest.NewRequest(http.MethodPost, "/", nil)); if err != nil { t.Fatal(err) }
     req := httptest.NewRequest(http.MethodGet, "/", nil); req.Header.Set("Authorization", "Bearer "+token)
     rec := httptest.NewRecorder(); handler.ServeHTTP(rec, req)
     if rec.Code != http.StatusNoContent || !called { t.Fatalf("valid token response=%d called=%v", rec.Code, called) }
@@ -117,6 +117,9 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if err := migrate(ctx, db); err != nil { t.Fatalf("migrate test database: %v", err) }
 	if err := migrateControls(ctx, db); err != nil { t.Fatalf("migrate controls database: %v", err) }
 	if err := migrateMFA(ctx, db); err != nil { t.Fatalf("migrate MFA database: %v", err) }
+	if err := migrateWallet(ctx, db); err != nil { t.Fatalf("migrate wallet: %v", err) }
+	if err := migratePaymentIdentity(ctx, db); err != nil { t.Fatalf("migrate payment identity: %v", err) }
+	if err := migrateHardening(ctx, db); err != nil { t.Fatalf("migrate hardening: %v", err) }
 	if err := migrateWallet(ctx, db); err != nil { t.Fatalf("migrate wallet database: %v", err) }
 	if err := migratePaymentIdentity(ctx, db); err != nil { t.Fatalf("migrate wallet identity database: %v", err) }
 
