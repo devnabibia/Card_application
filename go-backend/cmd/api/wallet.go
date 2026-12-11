@@ -229,6 +229,69 @@ func (a *app) writeWalletTransfer(w http.ResponseWriter, r *http.Request, transf
 	writeJSON(w, status, item)
 }
 
+type walletStatement struct {
+	From string `json:"from"`
+	To string `json:"to"`
+	OpeningBalance int64 `json:"opening_balance"`
+	TotalSent int64 `json:"total_sent"`
+	TotalReceived int64 `json:"total_received"`
+	ClosingBalance int64 `json:"closing_balance"`
+	Transactions []walletTransfer `json:"transactions"`
+}
+
+func (a *app) walletStatement(w http.ResponseWriter, r *http.Request) {
+	from := strings.TrimSpace(r.URL.Query().Get("from"))
+	to := strings.TrimSpace(r.URL.Query().Get("to"))
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil { writeError(w, 400, "from must use YYYY-MM-DD"); return }
+	end, err := time.Parse("2006-01-02", to)
+	if err != nil { writeError(w, 400, "to must use YYYY-MM-DD"); return }
+	if end.Before(start) { writeError(w, 400, "to must be on or after from"); return }
+	if end.Sub(start) > 366*24*time.Hour { writeError(w, 400, "statement range cannot exceed 366 days"); return }
+	accountID, err := a.ensureWallet(r.Context(), a.db, uid(r))
+	if err != nil { writeError(w, 500, "could not prepare wallet statement"); return }
+	var out walletStatement
+	out.From, out.To = from, to
+	if err := a.db.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries e
+		JOIN wallet_transfers t ON t.id=e.transfer_id WHERE e.account_id=? AND t.created_at < ?`, accountID, start).Scan(&out.OpeningBalance); err != nil {
+		writeError(w, 500, "could not calculate opening balance"); return
+	}
+	if err := a.db.QueryRowContext(r.Context(), `SELECT
+		COALESCE(SUM(CASE WHEN t.sender_account_id=? THEN t.amount ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN t.recipient_account_id=? THEN t.amount ELSE 0 END),0)
+		FROM wallet_transfers t WHERE (t.sender_account_id=? OR t.recipient_account_id=?)
+		AND t.status='POSTED' AND t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY)`,
+		accountID, accountID, accountID, accountID, start, end).Scan(&out.TotalSent,&out.TotalReceived); err != nil {
+		writeError(w, 500, "could not calculate statement totals"); return
+	}
+	out.ClosingBalance = out.OpeningBalance - out.TotalSent + out.TotalReceived
+	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
+		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
+		t.amount,t.currency,
+		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
+		t.memo,t.status,t.created_at
+		FROM wallet_transfers t
+		JOIN wallet_accounts mine ON (mine.id=t.sender_account_id OR mine.id=t.recipient_account_id) AND mine.user_id=?
+		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
+		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
+		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
+		WHERE t.status='POSTED' AND t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY)
+		ORDER BY t.created_at ASC,t.id ASC LIMIT 5000`, uid(r), start, end)
+	if err != nil { writeError(w, 500, "could not load statement transactions"); return }
+	defer rows.Close()
+	out.Transactions = []walletTransfer{}
+	for rows.Next() {
+		var item walletTransfer
+		if err := rows.Scan(&item.ID,&item.Reference,&item.Direction,&item.Amount,&item.Currency,&item.Counterparty,&item.Memo,&item.Status,&item.CreatedAt); err != nil {
+			writeError(w, 500, "could not read statement transactions"); return
+		}
+		out.Transactions = append(out.Transactions,item)
+	}
+	if err := rows.Err(); err != nil { writeError(w, 500, "could not finish statement"); return }
+	writeJSON(w,200,out)
+}
+
 func (a *app) walletHistory(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
