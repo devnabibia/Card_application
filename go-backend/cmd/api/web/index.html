@@ -69,6 +69,10 @@
 
         <section id="overview" class="section">
           <div class="section-heading"><div><h2>At a glance</h2><p class="muted">A quick summary of your card activity.</p></div><button id="refresh" class="secondary">↻ Refresh</button></div>
+          <div class="trend-panel">
+            <div class="trend-heading"><div><h3>Spending trend</h3><p class="muted">Your recorded spending over the last seven days.</p></div><strong id="trend-total">—</strong></div>
+            <div id="spending-trend" class="spending-trend" role="img" aria-label="Seven day spending trend"><p class="empty-state">Loading spending trend…</p></div>
+          </div>
           <div class="stats-grid">
             <article class="stat-card"><span class="stat-label">Active cards</span><strong id="active-count">—</strong><small>Ready to use</small><span class="stat-icon blue">▤</span></article>
             <article class="stat-card"><span class="stat-label">Active card spending</span><strong id="active-spend">—</strong><small>Total recorded spending</small><span class="stat-icon violet">↗</span></article>
@@ -136,6 +140,6 @@
       </div>
     </section>
   </main>
-  <script src="/app.js?v=20261211-navigation1" defer></script>
+  <script src="/app.js?v=20261211-phase1" defer></script>
 </body>
 </html>
