@@ -381,7 +381,7 @@ func (a *app) walletPIN(w http.ResponseWriter, r *http.Request) {
 	var existingHash string
 	err := a.db.QueryRowContext(r.Context(), "SELECT pin_hash FROM wallet_security WHERE user_id=?", userID).Scan(&existingHash)
 	if err == nil {
-		if !validTransactionPIN(in.CurrentPIN) || bcrypt.CompareHashAndPassword([]byte(existingHash), []byte(in.CurrentPIN)) != nil { writeError(w, 401, "current transaction PIN is incorrect"); return }
+		if verifyErr := a.verifyWalletPIN(r.Context(), userID, in.CurrentPIN); verifyErr != nil { writeError(w, 401, verifyErr.Error()); return }
 	} else if err != sql.ErrNoRows { writeError(w, 500, "could not verify current transaction PIN"); return }
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.PIN), bcrypt.DefaultCost)
 	if err != nil { writeError(w, 500, "could not secure transaction PIN"); return }

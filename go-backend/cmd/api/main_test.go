@@ -38,6 +38,15 @@ func TestWalletUsernameValidation(t *testing.T) {
 	}
 }
 
+func TestValidTransactionPIN(t *testing.T) {
+	for _, pin := range []string{"000000", "123456", "999999"} {
+		if !validTransactionPIN(pin) { t.Errorf("expected %q to be valid", pin) }
+	}
+	for _, pin := range []string{"", "12345", "1234567", "12a456", " 12345"} {
+		if validTransactionPIN(pin) { t.Errorf("expected %q to be invalid", pin) }
+	}
+}
+
 func TestSummaryCacheKeyIsUserScoped(t *testing.T) {
     if got, want := summaryCacheKey(42), "summary:42"; got != want { t.Fatalf("got %q, want %q", got, want) }
     if summaryCacheKey(42) == summaryCacheKey(43) { t.Fatal("different users must not share summary cache entries") }
