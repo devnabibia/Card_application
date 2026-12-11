@@ -117,8 +117,8 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	if emailErr != nil || parsed.Address != in.RecipientEmail || len(in.RecipientEmail) > 190 {
 		writeError(w, 400, "a valid recipient email is required"); return
 	}
-	if in.Amount < 1 || in.Amount > 500000 {
-		writeError(w, 400, "amount must be between KES 1 and KES 500,000"); return
+	if in.Amount < 1 || in.Amount > 70000 {
+		writeError(w, 400, "amount must be between KES 1 and KES 70,000"); return
 	}
 	if len(in.Memo) > 140 { writeError(w, 400, "memo must be 140 characters or fewer"); return }
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
