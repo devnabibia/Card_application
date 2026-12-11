@@ -85,6 +85,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if err := migrate(ctx, db); err != nil { t.Fatalf("migrate test database: %v", err) }
 	if err := migrateControls(ctx, db); err != nil { t.Fatalf("migrate controls database: %v", err) }
 	if err := migrateMFA(ctx, db); err != nil { t.Fatalf("migrate MFA database: %v", err) }
+	if err := migrateWallet(ctx, db); err != nil { t.Fatalf("migrate wallet database: %v", err) }
 
 	a := &app{db: db, jwtKey: []byte(strings.Repeat("integration-secret-", 2))}
 	mux := http.NewServeMux()
@@ -94,6 +95,9 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mux.Handle("POST /api/v1/auth/mfa/enable", a.auth(http.HandlerFunc(a.enableMFA)))
 	mux.Handle("POST /api/v1/auth/mfa/disable", a.auth(http.HandlerFunc(a.disableMFA)))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
+	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
+	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
+	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
 	mux.Handle("GET /api/v1/cards/{id}", a.auth(http.HandlerFunc(a.getCard)))
