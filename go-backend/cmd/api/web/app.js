@@ -237,7 +237,8 @@ $("wallet-send-form").addEventListener("submit", async (event) => {
   } catch (error) { notice(error.message); }
   finally { button.disabled = false; }
 });
-\n$("switch-auth").addEventListener("click", () => { state.register = !state.register; state.mfaChallenge = false; $("auth-mfa-code").value = ""; notice("", "auth-notice"); authMode(); });
+
+$("switch-auth").addEventListener("click", () => { state.register = !state.register; state.mfaChallenge = false; $("auth-mfa-code").value = ""; notice("", "auth-notice"); authMode(); });
 
 // Navigation is wired once, independently of the sign-in/register toggle.
 const mobileNavigation = document.querySelector(".mobile-navigation");
