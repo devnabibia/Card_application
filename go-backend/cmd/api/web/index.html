@@ -44,6 +44,7 @@
         <a class="nav-link active" href="#overview"><span>▦</span> Overview</a>
         <a class="nav-link" href="#cards"><span>▤</span> My cards</a>
         <a class="nav-link" href="#transactions"><span>↗</span> Transactions</a>
+        <a class="nav-link" href="#approvals"><span>✓</span> My approvals</a>
         <a class="nav-link" id="admin-nav" href="#admin" hidden><span>⚙</span> Administration</a>
         <div class="sidebar-bottom">
           <div class="profile-dot" id="avatar">U</div>
@@ -77,6 +78,11 @@
             <button class="primary" type="submit">Save card</button><button id="cancel-card" class="secondary" type="button">Cancel</button>
           </form>
           <div id="cards-list" class="cards-grid"><div class="empty-state">Loading cards…</div></div>
+        </section>
+
+        <section id="approvals" class="section">
+          <div class="section-heading"><div><h2>My approval requests</h2><p class="muted">Track spending requests that need administrator review.</p></div><button id="approval-refresh" class="secondary" type="button">↻ Refresh</button></div>
+          <div class="table-wrap"><table><thead><tr><th>Request</th><th>Card</th><th>Requested</th><th>Status</th><th>Review note</th></tr></thead><tbody id="my-approvals"><tr><td colspan="5" class="empty-state">Loading requests…</td></tr></tbody></table></div>
         </section>
 
         <section id="transactions" class="section">
