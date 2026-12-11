@@ -288,3 +288,12 @@ button, input, select { max-width: 100%; }
 .wallet-qr-scanner video{width:100%;max-height:340px;object-fit:cover;border-radius:12px;background:#101827}
 .wallet-qr-scanner button{justify-self:start}
 @media(max-width:520px){.wallet-qr-panel{padding:16px}.wallet-qr-actions{display:grid;grid-template-columns:1fr}.wallet-qr-actions button{width:100%}.wallet-qr-display{width:100%}}
+
+/* Wallet statements */
+.wallet-statement-panel{margin:18px 0;padding:20px}
+.wallet-statement-filters{align-items:end;margin:14px 0}
+.wallet-statement-filters label{min-width:150px}
+.wallet-statement-summary{grid-template-columns:repeat(4,minmax(0,1fr));margin:14px 0}
+.wallet-statement-panel .table-wrap{margin-top:12px}
+@media(max-width:760px){.wallet-statement-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.wallet-statement-panel{padding:14px}.wallet-statement-filters{display:grid;grid-template-columns:1fr}.wallet-statement-filters button{width:100%}.wallet-statement-summary{grid-template-columns:1fr 1fr}}
