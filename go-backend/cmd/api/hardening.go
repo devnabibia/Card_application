@@ -387,7 +387,7 @@ func (a *app) walletReconciliation(w http.ResponseWriter, r *http.Request) {
 			(SELECT COUNT(*) FROM wallet_entries e WHERE e.transfer_id=t.id AND
 				((e.account_id=t.sender_account_id AND e.amount_signed=-t.amount) OR (e.account_id=t.recipient_account_id AND e.amount_signed=t.amount)))<>2
 		)
-		ORDER BY t.created_at DESC LIMIT 500`
+		ORDER BY t.created_at DESC LIMIT 500`)
 	if err!=nil { writeError(w,500,"could not reconcile wallet ledger"); return }; defer rows.Close()
 	type issue struct { TransferID int64 `json:"transfer_id"`; Reference string `json:"reference"`; Amount int64 `json:"amount"`; EntryCount int64 `json:"entry_count"`; Difference int64 `json:"difference"` }
 	issues:=[]issue{}
