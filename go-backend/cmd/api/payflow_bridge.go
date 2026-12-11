@@ -264,11 +264,12 @@ func (a *app) ensurePayflowIdentity(ctx context.Context, in payflowIdentityReque
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", string(hash), userID); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=?,token_version=token_version+1 WHERE id=?", string(hash), userID); err != nil {
 			return 0, err
 		}
 	}
 
+	if _, err := tx.ExecContext(ctx, "UPDATE login_sessions SET revoked_at=UTC_TIMESTAMP() WHERE user_id=? AND revoked_at IS NULL", userID); err != nil { return 0, err }
 	if _, err := tx.ExecContext(ctx, "INSERT INTO external_identities(provider,external_subject,user_id) VALUES('payflow',?,?)", in.Subject, userID); err != nil {
 		return 0, err
 	}
