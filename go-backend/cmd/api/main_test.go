@@ -85,6 +85,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mux.Handle("POST /api/v1/cards/{id}/activate", a.auth(http.HandlerFunc(a.activateCard)))
 	mux.Handle("POST /api/v1/transactions", a.auth(http.HandlerFunc(a.createTransaction)))
 	mux.Handle("GET /api/v1/transactions", a.auth(http.HandlerFunc(a.listTransactions)))
+	mux.Handle("GET /api/v1/transactions/{id}", a.auth(http.HandlerFunc(a.getTransaction)))
 	mux.Handle("GET /api/v1/transactions/summary", a.auth(http.HandlerFunc(a.transactionSummary)))
 	mux.Handle("POST /api/v1/approvals", a.auth(http.HandlerFunc(a.requestApproval)))
 	mux.Handle("GET /api/v1/approvals", a.auth(http.HandlerFunc(a.listMyApprovals)))
@@ -148,6 +149,14 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if createdTxn.Code != http.StatusCreated { t.Fatalf("create transaction status=%d body=%s", createdTxn.Code, createdTxn.Body.String()) }
 	search := call(http.MethodGet, "/api/v1/transactions?keyword=coffee", "", token)
 	if search.Code != http.StatusOK || !strings.Contains(search.Body.String(), "coffee") { t.Fatalf("transaction search failed: %d %s", search.Code, search.Body.String()) }
+	dateSearch := call(http.MethodGet, "/api/v1/transactions?from="+time.Now().UTC().Format("2006-01-02")+"&to="+time.Now().UTC().Format("2006-01-02"), "", token)
+	if dateSearch.Code != http.StatusOK || !strings.Contains(dateSearch.Body.String(), "coffee") { t.Fatalf("transaction date filter failed: %d %s", dateSearch.Code, dateSearch.Body.String()) }
+	details := call(http.MethodGet, fmt.Sprintf("/api/v1/transactions/%d", int64(decodeJSON(createdTxn)["id"].(float64))), "", token)
+	if details.Code != http.StatusOK || !strings.Contains(details.Body.String(), "TRAVEL-001") { t.Fatalf("transaction details failed: %d %s", details.Code, details.Body.String()) }
+	missingDetails := call(http.MethodGet, "/api/v1/transactions/999999999", "", token)
+	if missingDetails.Code != http.StatusNotFound { t.Fatalf("missing transaction details status=%d, want 404", missingDetails.Code) }
+	invalidDate := call(http.MethodGet, "/api/v1/transactions?from=not-a-date", "", token)
+	if invalidDate.Code != http.StatusBadRequest { t.Fatalf("invalid date filter status=%d, want 400", invalidDate.Code) }
 	summary := call(http.MethodGet, "/api/v1/transactions/summary", "", token)
 	if summary.Code != http.StatusOK || !strings.Contains(summary.Body.String(), `"active_card_total_spending":1200`) { t.Fatalf("summary failed: %d %s", summary.Code, summary.Body.String()) }
 

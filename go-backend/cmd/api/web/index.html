@@ -93,8 +93,22 @@
             <label>Description<input id="transaction-description" maxlength="200" placeholder="What was this for?" required></label>
             <button class="primary" type="submit">Save transaction</button><button id="cancel-transaction" class="secondary" type="button">Cancel</button>
           </form>
-          <div class="table-toolbar"><span class="muted">Latest activity</span><input id="transaction-search" type="search" placeholder="Search descriptions…" aria-label="Search transactions"></div>
+          <div class="transaction-filters">
+            <label>Search<input id="transaction-search" type="search" placeholder="Search descriptions…" aria-label="Search transactions"></label>
+            <label>From<input id="transaction-from" type="date" aria-label="Start date"></label>
+            <label>To<input id="transaction-to" type="date" aria-label="End date"></label>
+            <button id="clear-transaction-filters" class="secondary" type="button">Clear filters</button>
+          </div>
           <div class="table-wrap"><table><thead><tr><th>Description</th><th>Card</th><th>Date</th><th class="amount-cell">Amount</th></tr></thead><tbody id="transactions-list"><tr><td colspan="4" class="empty-state">Loading transactions…</td></tr></tbody></table></div>
+          <dialog id="transaction-dialog" class="transaction-dialog">
+            <div class="dialog-heading"><div><p class="eyebrow">TRANSACTION DETAILS</p><h3>Transaction <span id="detail-id"></span></h3></div><button id="close-transaction-dialog" class="secondary" type="button">Close</button></div>
+            <dl class="transaction-detail-list">
+              <div><dt>Description</dt><dd id="detail-description"></dd></div>
+              <div><dt>Card</dt><dd id="detail-card"></dd></div>
+              <div><dt>Amount</dt><dd id="detail-amount"></dd></div>
+              <div><dt>Date and time</dt><dd id="detail-date"></dd></div>
+            </dl>
+          </dialog>
         </section>
         <section id="admin" class="section" hidden>
           <div class="section-heading"><div><h2>Administration</h2><p class="muted">Manage access, approvals, card limits and risk reviews.</p></div><button id="admin-refresh" class="secondary">↻ Refresh admin</button></div>
