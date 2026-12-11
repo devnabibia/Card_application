@@ -95,6 +95,7 @@ func main() {
 	if err = migratePaymentIdentity(ctx, db); err != nil { log.Fatalf("wallet identity migration: %v", err) }
 	if err = migrateHardening(ctx, db); err != nil { log.Fatalf("wallet hardening migration: %v", err) }
 	if err = migratePayflowIdentity(ctx, db); err != nil { log.Fatalf("PayFlow identity migration: %v", err) }
+	if err = migrateMerchantPayments(ctx, db); err != nil { log.Fatalf("merchant payments migration: %v", err) }
 
 	cache := redis.NewClient(&redis.Options{Addr:env("REDIS_ADDRESS","127.0.0.1:6379"), Password:os.Getenv("REDIS_PASSWORD")})
 	if err := cache.Ping(ctx).Err(); err != nil { log.Printf("Redis unavailable; continuing without cache: %v", err); cache = nil }
@@ -126,6 +127,10 @@ func main() {
 	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
 	mux.Handle("GET /api/v1/wallet/statements", a.auth(http.HandlerFunc(a.walletStatement)))
 	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
+	mux.Handle("GET /api/v1/wallet/merchant/me", a.auth(http.HandlerFunc(a.merchantMe)))
+	mux.Handle("POST /api/v1/wallet/merchant/register", a.auth(http.HandlerFunc(a.registerMerchant)))
+	mux.Handle("POST /api/v1/wallet/merchant/resolve", a.auth(http.HandlerFunc(a.resolveMerchant)))
+	mux.Handle("POST /api/v1/wallet/merchant/pay", a.auth(http.HandlerFunc(a.payMerchant)))
 	mux.Handle("GET /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
 	mux.Handle("PUT /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
 	mux.Handle("POST /api/v1/wallet/recipients/resolve", a.auth(http.HandlerFunc(a.resolveWalletRecipient)))
