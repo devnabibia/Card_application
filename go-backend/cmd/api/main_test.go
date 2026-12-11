@@ -147,6 +147,20 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	mux.Handle("POST /api/v1/auth/mfa/disable", a.auth(http.HandlerFunc(a.disableMFA)))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
+	mux.Handle("GET /api/v1/wallet/limits", a.auth(http.HandlerFunc(a.walletLimits)))
+	mux.Handle("GET /api/v1/wallet/sessions", a.auth(http.HandlerFunc(a.listWalletSessions)))
+	mux.Handle("DELETE /api/v1/wallet/sessions/{id}", a.auth(http.HandlerFunc(a.revokeWalletSession)))
+	mux.Handle("GET /api/v1/wallet/transfers/{id}/receipt", a.auth(http.HandlerFunc(a.walletReceipt)))
+	mux.Handle("POST /api/v1/wallet/disputes", a.auth(http.HandlerFunc(a.createWalletDispute)))
+	mux.Handle("GET /api/v1/wallet/disputes", a.auth(http.HandlerFunc(a.listWalletDisputes)))
+	mux.Handle("PUT /api/v1/admin/wallets/{id}/limits", a.adminOnly(http.HandlerFunc(a.setWalletLimits)))
+	mux.Handle("PUT /api/v1/admin/wallets/{id}/freeze", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.setWalletFrozen(w,r,true) })))
+	mux.Handle("PUT /api/v1/admin/wallets/{id}/unfreeze", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.setWalletFrozen(w,r,false) })))
+	mux.Handle("GET /api/v1/admin/wallet/disputes", a.adminOnly(http.HandlerFunc(a.adminWalletDisputes)))
+	mux.Handle("PUT /api/v1/admin/wallet/disputes/{id}", a.adminOnly(http.HandlerFunc(a.reviewWalletDispute)))
+	mux.Handle("GET /api/v1/admin/wallet/risk-events", a.adminOnly(http.HandlerFunc(a.adminWalletRiskEvents)))
+	mux.Handle("GET /api/v1/admin/wallet/reconciliation", a.adminOnly(http.HandlerFunc(a.walletReconciliation)))
+	mux.Handle("POST /api/v1/admin/wallet/transfers/{id}/reverse", a.adminOnly(http.HandlerFunc(a.reverseWalletTransfer)))
 	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
 	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
 	mux.Handle("GET /api/v1/wallet/pin", a.auth(http.HandlerFunc(a.walletPIN)))
@@ -306,6 +320,43 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if wallet.Code != http.StatusOK || !strings.Contains(wallet.Body.String(), `"currency":"KES"`) { t.Fatalf("wallet creation failed: %d %s", wallet.Code, wallet.Body.String()) }
 	otherWallet := call(http.MethodGet, "/api/v1/wallet", "", otherToken)
 	if otherWallet.Code != http.StatusOK { t.Fatalf("recipient wallet creation failed: %d %s", otherWallet.Code, otherWallet.Body.String()) }
+	limits := call(http.MethodGet,"/api/v1/wallet/limits","",token)
+	if limits.Code != http.StatusOK || !strings.Contains(limits.Body.String(),`"daily_limit":150000`) { t.Fatalf("default wallet limits failed: %d %s",limits.Code,limits.Body.String()) }
+	sessions := call(http.MethodGet,"/api/v1/wallet/sessions","",token)
+	if sessions.Code != http.StatusOK || !strings.Contains(sessions.Body.String(),`"current":true`) { t.Fatalf("device sessions failed: %d %s",sessions.Code,sessions.Body.String()) }
+	var senderAccountID,recipientAccountID int64
+	if err:=db.QueryRowContext(context.Background(),"SELECT id FROM wallet_accounts WHERE user_id=?",int64(otherUser["id"].(float64))).Scan(&senderAccountID); err!=nil { t.Fatal(err) }
+	if err:=db.QueryRowContext(context.Background(),"SELECT id FROM wallet_accounts WHERE user_id=?",userID).Scan(&recipientAccountID); err!=nil { t.Fatal(err) }
+	seedReference:="SEED-"+suffix
+	seedResult,err:=db.ExecContext(context.Background(),`INSERT INTO wallet_transfers(reference,sender_account_id,recipient_account_id,amount,currency,memo,status,idempotency_key,request_hash) VALUES(?,?,?,100,'KES','reversal test','POSTED',?,?)`,seedReference,senderAccountID,recipientAccountID,"seed-"+suffix,strings.Repeat("a",64))
+	if err!=nil { t.Fatalf("seed transfer: %v",err) }
+	seedID,_:=seedResult.LastInsertId()
+	if _,err:=db.ExecContext(context.Background(),"INSERT INTO wallet_entries(transfer_id,account_id,amount_signed) VALUES(?,?,?),(?,?,?)",seedID,senderAccountID,-100,seedID,recipientAccountID,100); err!=nil { t.Fatalf("seed ledger: %v",err) }
+	receipt:=call(http.MethodGet,fmt.Sprintf("/api/v1/wallet/transfers/%d/receipt",seedID),"",token)
+	if receipt.Code!=http.StatusOK || !strings.Contains(receipt.Body.String(),seedReference) { t.Fatalf("wallet receipt failed: %d %s",receipt.Code,receipt.Body.String()) }
+	dispute:=call(http.MethodPost,"/api/v1/wallet/disputes",fmt.Sprintf(`{"transfer_id":%d,"reason":"OTHER","details":"integration dispute"}`,seedID),token)
+	if dispute.Code!=http.StatusCreated { t.Fatalf("wallet dispute creation failed: %d %s",dispute.Code,dispute.Body.String()) }
+	disputeID:=int64(decodeJSON(dispute)["id"].(float64))
+	adminDisputes:=call(http.MethodGet,"/api/v1/admin/wallet/disputes","",token)
+	if adminDisputes.Code!=http.StatusOK || !strings.Contains(adminDisputes.Body.String(),seedReference) { t.Fatalf("admin disputes failed: %d %s",adminDisputes.Code,adminDisputes.Body.String()) }
+	reviewedDispute:=call(http.MethodPut,fmt.Sprintf("/api/v1/admin/wallet/disputes/%d",disputeID),`{"status":"REVIEWING","note":"reviewing test"}`,token)
+	if reviewedDispute.Code!=http.StatusOK { t.Fatalf("review dispute failed: %d %s",reviewedDispute.Code,reviewedDispute.Body.String()) }
+	reversal:=call(http.MethodPost,fmt.Sprintf("/api/v1/admin/wallet/transfers/%d/reverse",seedID),"",token)
+	if reversal.Code!=http.StatusCreated || !strings.Contains(reversal.Body.String(),`"status":"REVERSED"`) { t.Fatalf("wallet reversal failed: %d %s",reversal.Code,reversal.Body.String()) }
+	secondReversal:=call(http.MethodPost,fmt.Sprintf("/api/v1/admin/wallet/transfers/%d/reverse",seedID),"",token)
+	if secondReversal.Code!=http.StatusConflict { t.Fatalf("second reversal status=%d, want 409",secondReversal.Code) }
+	var originalStatus string
+	if err:=db.QueryRowContext(context.Background(),"SELECT status FROM wallet_transfers WHERE id=?",seedID).Scan(&originalStatus); err!=nil || originalStatus!="REVERSED" { t.Fatalf("original transfer status=%q err=%v",originalStatus,err) }
+	reconciliation:=call(http.MethodGet,"/api/v1/admin/wallet/reconciliation","",token)
+	if reconciliation.Code!=http.StatusOK || !strings.Contains(reconciliation.Body.String(),`"status":"BALANCED"`) { t.Fatalf("wallet reconciliation failed: %d %s",reconciliation.Code,reconciliation.Body.String()) }
+	setLimits:=call(http.MethodPut,fmt.Sprintf("/api/v1/admin/wallets/%d/limits",userID),`{"per_transfer_limit":5000,"daily_limit":10000,"weekly_limit":20000}`,token)
+	if setLimits.Code!=http.StatusOK { t.Fatalf("wallet limits update failed: %d %s",setLimits.Code,setLimits.Body.String()) }
+	freeze:=call(http.MethodPut,fmt.Sprintf("/api/v1/admin/wallets/%d/freeze",userID),"",token)
+	if freeze.Code!=http.StatusOK { t.Fatalf("wallet freeze failed: %d %s",freeze.Code,freeze.Body.String()) }
+	frozenWallet:=call(http.MethodGet,"/api/v1/wallet","",token)
+	if frozenWallet.Code!=http.StatusOK || !strings.Contains(frozenWallet.Body.String(),`"frozen":true`) { t.Fatalf("frozen wallet status missing: %d %s",frozenWallet.Code,frozenWallet.Body.String()) }
+	unfreeze:=call(http.MethodPut,fmt.Sprintf("/api/v1/admin/wallets/%d/unfreeze",userID),"",token)
+	if unfreeze.Code!=http.StatusOK { t.Fatalf("wallet unfreeze failed: %d %s",unfreeze.Code,unfreeze.Body.String()) }
 	pinSetup := call(http.MethodPut, "/api/v1/wallet/pin", `{"pin":"123456"}`, token)
 	if pinSetup.Code != http.StatusOK { t.Fatalf("transaction PIN setup failed: %d %s", pinSetup.Code, pinSetup.Body.String()) }
 	insufficient := callWithKey(http.MethodPost, "/api/v1/wallet/transfers", fmt.Sprintf(`{"recipient_email":%q,"amount":100,"memo":"test","pin":"123456"}`, otherEmail), token, "wallet-test-"+suffix)
