@@ -255,15 +255,18 @@ func (a *app) token(id int64, r *http.Request)(string,error) {
 	if a.db != nil {
 		if err := a.db.QueryRowContext(r.Context(), "SELECT token_version FROM users WHERE id=?", id).Scan(&version); err != nil { return "", err }
 	}
-	raw := make([]byte, 32)
-	if _, err := cryptorand.Read(raw); err != nil { return "", err }
-	sessionID := hex.EncodeToString(raw)
 	expires := time.Now().UTC().Add(24*time.Hour)
-	userAgent := r.UserAgent()
-	if len(userAgent)>255 { userAgent=userAgent[:255] }
-	ip := r.RemoteAddr
-	if len(ip)>64 { ip=ip[:64] }
-	if _,err:=a.db.ExecContext(r.Context(), "INSERT INTO login_sessions(session_id,user_id,user_agent,ip_address,expires_at) VALUES(?,?,?,?,?)",sessionID,id,userAgent,ip,expires); err!=nil { return "",err }
+	sessionID := ""
+	if a.db != nil {
+		raw := make([]byte, 32)
+		if _, err := cryptorand.Read(raw); err != nil { return "", err }
+		sessionID = hex.EncodeToString(raw)
+		userAgent := r.UserAgent()
+		if len(userAgent)>255 { userAgent=userAgent[:255] }
+		ip := r.RemoteAddr
+		if len(ip)>64 { ip=ip[:64] }
+		if _,err:=a.db.ExecContext(r.Context(), "INSERT INTO login_sessions(session_id,user_id,user_agent,ip_address,expires_at) VALUES(?,?,?,?,?)",sessionID,id,userAgent,ip,expires); err!=nil { return "",err }
+	}
 	c:=claims{UserID:id,TokenVersion:version,SessionID:sessionID,RegisteredClaims:jwt.RegisteredClaims{ID:sessionID,ExpiresAt:jwt.NewNumericDate(expires),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256,c).SignedString(a.jwtKey)
 }
