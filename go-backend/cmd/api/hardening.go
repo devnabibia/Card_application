@@ -377,7 +377,7 @@ func (a *app) adminWalletRiskEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) walletReconciliation(w http.ResponseWriter, r *http.Request) {
-	rows,err:=a.db.QueryContext(r.Context(),`SELECT t.id,t.reference,t.amount,COUNT(e.id),COALESCE(SUM(e.amount_signed),0)
+	rows,err:=a.db.QueryContext(r.Context(),`SELECT t.id,t.reference,t.amount,COUNT(e.transfer_id),COALESCE(SUM(e.amount_signed),0)
 		FROM wallet_transfers t LEFT JOIN wallet_entries e ON e.transfer_id=t.id
 		WHERE t.status IN ('POSTED','REVERSED') GROUP BY t.id,t.reference,t.amount,t.sender_account_id,t.recipient_account_id
 		HAVING COUNT(e.id)<>2 OR COALESCE(SUM(e.amount_signed),0)<>0 OR
