@@ -129,3 +129,17 @@ GET https://YOUR-API-DOMAIN/health
 Current capabilities include card records, activation controls, transaction records, summaries, CSV export in the browser, spending limits, approval requests, administrator controls, risk alerts, and audit history.
 
 Before treating this as a production financial service, the next work should include persistent rate limiting for authentication, stronger session lifecycle controls, idempotency for transaction creation, comprehensive database-backed integration tests, backup/restore drills, monitoring, and a separately authorised payment-provider integration.
+
+
+## PayFlow-managed customer identity
+
+When `PAYFLOW_SERVICE_SECRET` is configured, PayFlow is the customer identity provider for the integrated experience:
+
+- Customers register and verify their email in PayFlow, then use that same PayFlow login to open Cardspace inside the PayFlow dashboard.
+- Cardspace creates or links an internal user row using the immutable Supabase user UUID. The internal row remains because Cardspace's wallet, card, notification, and audit tables use a local user key; customers do not create a second Cardspace login.
+- Existing Cardspace data is retained when an account is linked by the exact verified email. The old local password is rotated and existing sessions are revoked.
+- New standalone Cardspace registration is disabled while the PayFlow bridge secret is configured. Existing Cardspace administrator login remains available.
+- Configure `PAYFLOW_SERVICE_SECRET` in Railway and set the exact same secret as `CARDSPACE_SERVICE_SECRET` on the PayFlow API service. Generate a random value with `openssl rand -hex 32`; do not commit it or expose it to browser code.
+- The private bridge endpoint is `POST /internal/v1/payflow/dashboard`. It must only be called by the PayFlow backend over HTTPS with the service secret.
+
+PayFlow and Cardspace continue to use separate databases and ledgers. This identity bridge does not make Cardspace wallet balances part of PayFlow's merchant balance and does not create real card-network or bank connectivity.
