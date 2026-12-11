@@ -120,8 +120,13 @@ button, input, select { max-width: 100%; }
   .mobile-navigation summary { list-style:none;display:flex;width:44px;height:44px;padding:12px;border:1px solid #34435a;border-radius:11px;background:#1c2a40;flex-direction:column;justify-content:center;gap:5px;cursor:pointer; }
   .mobile-navigation summary::-webkit-details-marker { display:none; }
   .mobile-navigation summary span { height:2px;width:18px;background:#fff;border-radius:2px; }
-  .mobile-navigation-panel { display:none;position:fixed;top:64px;left:0;bottom:0;width:min(82vw,310px);padding:24px 16px;background:#111b2c;z-index:32;box-shadow:12px 0 35px #10182730;overflow-y:auto; }
+  .mobile-navigation-panel { display:none;position:fixed;inset:64px 0 0;width:100vw;min-height:calc(100dvh - 64px);padding:30px 22px 40px;background:#111b2c;z-index:40;overflow-y:auto;overscroll-behavior:contain; }
   .mobile-navigation[open] .mobile-navigation-panel { display:block; }
+  .mobile-navigation[open]::after { content:"";position:fixed;inset:64px 0 0;background:#111b2c;z-index:39;pointer-events:none; }
+  .mobile-navigation-panel .nav-label { font-size:11px;margin:12px 0 22px;padding:0 14px; }
+  .mobile-navigation-panel nav { gap:12px; }
+  .mobile-navigation-panel .nav-link { min-height:60px;padding:18px 16px;font-size:16px;border:1px solid #29364a;border-radius:12px; }
+  .mobile-navigation-panel .nav-link span { font-size:20px; }
   .mobile-navigation .nav-label { display:block;padding:0 12px;margin:8px 0 14px; }
   .mobile-navigation nav { display:flex;flex-direction:column;gap:5px; }
   .mobile-navigation .nav-link { display:flex;width:100%;min-height:48px;align-items:center;padding:13px 14px;margin:0;font-size:14px;border-radius:10px; }
