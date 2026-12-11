@@ -72,11 +72,13 @@ func migrateControls(ctx context.Context, db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS transaction_idempotency (
 			user_id BIGINT NOT NULL,
 			idempotency_key VARCHAR(128) NOT NULL,
-			transaction_id BIGINT NOT NULL,
+			transaction_id BIGINT NULL,
+			approval_id BIGINT NULL,
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(user_id,idempotency_key),
 			CONSTRAINT fk_idempotency_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-			CONSTRAINT fk_idempotency_transaction FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+			CONSTRAINT fk_idempotency_transaction FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+			CONSTRAINT fk_idempotency_approval FOREIGN KEY(approval_id) REFERENCES approval_requests(id) ON DELETE CASCADE
 		)`,
 	}
 	for _, statement := range statements {
