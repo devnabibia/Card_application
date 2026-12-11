@@ -16,3 +16,29 @@
 .transaction-detail-list dt{font-size:10px;color:#8993a6;margin-bottom:6px}
 .transaction-detail-list dd{margin:0;font-size:13px;font-weight:700;overflow-wrap:anywhere}
 @media(max-width:720px){.transaction-filters{align-items:stretch}.transaction-filters label{flex:1;min-width:calc(50% - 8px)}.transaction-filters input,.transaction-filters input[type=search]{min-width:0;width:100%}.transaction-filters button{flex:1}}
+
+.analytics-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:28px 0 14px}
+.analytics-heading h3{font-size:16px;margin:0 0 5px}
+.analytics-period{font-size:10px;font-weight:750;color:#526fe8;background:#eef1ff;border-radius:20px;padding:7px 10px}
+.analytics-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 12px}
+.analytics-metrics article,.analytics-panel{background:#fff;border:1px solid #e9edf4;border-radius:12px;padding:16px}
+.analytics-metrics small,.analytics-panel-heading small{display:block;color:#8290a5;font-size:10px;margin-bottom:8px}
+.analytics-metrics strong{font-size:22px;letter-spacing:-.5px}
+.analytics-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:12px}
+.analytics-panel-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:18px}
+.analytics-panel-heading strong{font-size:12px}
+.analytics-panel-heading small{margin:0}
+.monthly-chart{height:190px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;align-items:end}
+.month-column{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
+.month-column strong{font-size:9px;color:#59677e;white-space:nowrap}
+.month-column small{font-size:10px;color:#8290a5}
+.month-bar-track{height:112px;width:min(100%,28px);display:flex;align-items:flex-end;background:#f1f4f9;border-radius:7px 7px 3px 3px;overflow:hidden}
+.month-bar{display:block;width:100%;min-height:2px;background:linear-gradient(180deg,#8098ff,#526fe8);border-radius:6px 6px 2px 2px}
+.card-spending-list{display:grid;gap:17px}
+.card-spend-meta{display:flex;justify-content:space-between;gap:10px;margin-bottom:7px;font-size:10px}
+.card-spend-meta strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-spend-meta span{font-weight:750;white-space:nowrap}
+.card-spend-track{height:7px;background:#f0f2f7;border-radius:8px;overflow:hidden}
+.card-spend-track span{display:block;height:100%;background:#8098ff;border-radius:8px}
+.analytics-footnote{font-size:10px;color:#8b96a8;margin:10px 2px 0}
+@media(max-width:720px){.analytics-grid{grid-template-columns:1fr}.analytics-panel{padding:13px}.analytics-heading{align-items:flex-start}.analytics-metrics strong{font-size:19px}.monthly-chart{height:170px}}

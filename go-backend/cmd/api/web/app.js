@@ -35,7 +35,7 @@ async function loadDashboard() {
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals);
+  renderCards(); renderTransactions(transactions); renderAnalytics(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals);
   const isAdmin = user.role === "ADMIN";
   $("admin-nav").hidden = !isAdmin;
   $("admin").hidden = !isAdmin;
@@ -51,6 +51,39 @@ function renderCards() {
         <div class="card-actions">${card.status === "ACTIVE" ? `<button data-action="deactivate" data-id="${card.id}">Deactivate</button>` : `<button data-action="activate" data-id="${card.id}">Activate</button>`}${system ? "" : `<button data-action="delete" data-id="${card.id}">Delete</button>`}</div>
       </div></article>`;
   }).join("") : '<div class="empty-state">No cards yet. Add a card to get started.</div>';
+}
+function renderAnalytics(rows) {
+  const now = new Date();
+  const months = [];
+  for (let offset = 5; offset >= 0; offset--) {
+    const start = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    months.push({ key: start.getFullYear() + "-" + String(start.getMonth() + 1).padStart(2, "0"), label: start.toLocaleDateString(undefined, { month: "short" }), total: 0 });
+  }
+  const monthMap = new Map(months.map(item => [item.key, item]));
+  const cardTotals = new Map();
+  let total = 0;
+  rows.forEach(tx => {
+    const amount = Number(tx.amount || 0);
+    total += amount;
+    const created = new Date(tx.date_created);
+    const key = created.getFullYear() + "-" + String(created.getMonth() + 1).padStart(2, "0");
+    if (monthMap.has(key)) monthMap.get(key).total += amount;
+    cardTotals.set(tx.card_id, (cardTotals.get(tx.card_id) || 0) + amount);
+  });
+  const peak = Math.max(1, ...months.map(item => item.total));
+  $("monthly-spending").innerHTML = months.map(item => {
+    const height = Math.max(item.total > 0 ? 5 : 2, Math.round(item.total / peak * 100));
+    return `<div class="month-column" title="${safe(item.label)}: ${money(item.total)}"><div class="month-bar-track"><span class="month-bar" style="height:${height}%"></span></div><strong>${money(item.total)}</strong><small>${safe(item.label)}</small></div>`;
+  }).join("");
+  const labels = new Map(state.cards.map(card => [card.id, card.label]));
+  const topCards = [...cardTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const maxCard = Math.max(1, ...topCards.map(item => item[1]));
+  $("card-spending").innerHTML = topCards.length ? topCards.map(([id, amount]) => {
+    const width = Math.max(2, Math.round(amount / maxCard * 100));
+    return `<div class="card-spend-row"><div class="card-spend-meta"><strong>${safe(labels.get(id) || "Card")}</strong><span>${money(amount)}</span></div><div class="card-spend-track"><span style="width:${width}%"></span></div></div>`;
+  }).join("") : '<p class="empty-state">No spending recorded yet.</p>';
+  $("analytics-total").textContent = money(total);
+  $("analytics-count").textContent = rows.length.toLocaleString();
 }
 function renderTransactions(rows) {
   const cards = new Map(state.cards.map(card => [card.id, card.label]));
@@ -68,6 +101,7 @@ async function loadTransactions() {
   const query = params.toString();
   const rows = await api("/api/v1/transactions" + (query ? "?" + query : ""));
   state.transactions = rows;
+  renderAnalytics(rows);
   renderTransactions(rows);
 }
 async function showTransactionDetails(id) {
