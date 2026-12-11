@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101827">
-  <meta name="description" content="Manage cards and track transactions securely.">
-  <title>Cardspace — Card Management</title>
-  <link rel="stylesheet" href="/styles.css?v=20261211-mfa">
+  <meta name="description" content="A secure personal wallet and card activity manager.">
+  <title>Cardspace — Wallet and Card Management</title>
+  <link rel="stylesheet" href="/styles.css?v=20261211-wallet">
 </head>
 <body>
   <main class="shell">
@@ -47,6 +47,7 @@
             <p class="nav-label">WORKSPACE</p>
             <nav aria-label="Main navigation">
               <a class="nav-link active" href="#overview"><span>▦</span> Overview</a>
+              <a class="nav-link" href="#wallet"><span>◉</span> Wallet</a>
               <a class="nav-link" href="#cards"><span>▤</span> My cards</a>
               <a class="nav-link" href="#transactions"><span>↗</span> Transactions</a>
               <a class="nav-link" href="#reports"><span>▥</span> Reports</a>
@@ -82,6 +83,21 @@
             <article class="stat-card"><span class="stat-label">Passive cards</span><strong id="passive-count">—</strong><small>Currently inactive</small><span class="stat-icon amber">◷</span></article>
             <article class="stat-card"><span class="stat-label">Passive card spending</span><strong id="passive-spend">—</strong><small>Historical spending</small><span class="stat-icon green">◌</span></article>
           </div>
+        </section>
+
+        <section id="wallet" class="section">
+          <div class="section-heading"><div><h2>My wallet</h2><p class="muted">Send and receive Cardspace wallet transfers.</p></div><button id="wallet-refresh" class="secondary" type="button">↻ Refresh wallet</button></div>
+          <div class="wallet-grid">
+            <article class="wallet-balance"><span>AVAILABLE BALANCE</span><strong id="wallet-balance">KES 0</strong><small>Kenyan shillings · Internal Cardspace balance</small></article>
+            <article class="admin-panel wallet-send"><h3>Send money</h3><form id="wallet-send-form" class="inline-form wallet-form">
+              <label>Recipient email<input id="wallet-recipient" type="email" autocomplete="off" maxlength="190" placeholder="recipient@example.com" required></label>
+              <label>Amount (KES)<input id="wallet-amount" type="number" min="1" max="500000" step="1" placeholder="e.g. 500" required></label>
+              <label>Note (optional)<input id="wallet-memo" type="text" maxlength="140" placeholder="What is this for?"></label>
+              <button id="wallet-send-button" class="primary" type="submit">Send money</button>
+            </form><p class="muted security-note">Transfers are internal Cardspace ledger entries only. This does not deposit to or withdraw from M-Pesa or a bank.</p></article>
+          </div>
+          <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers.</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th></tr></thead><tbody id="wallet-history"><tr><td colspan="6" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
         </section>
 
         <section id="reports" class="section">
@@ -191,6 +207,6 @@
       </div>
     </section>
   </main>
-  <script src="/app.js?v=20261211-mfa" defer></script>
+  <script src="/app.js?v=20261211-wallet" defer></script>
 </body>
 </html>
