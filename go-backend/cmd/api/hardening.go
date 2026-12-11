@@ -327,7 +327,7 @@ func (a *app) reverseWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	reversalKey:=fmt.Sprintf("admin-reversal-%d",originalID)
 	hash:=sha256.Sum256([]byte(fmt.Sprintf("%d|%d|%d|reverse|%s",originalID,senderID,recipientID,originalReference)))
 	requestHash:=hex.EncodeToString(hash[:])
-	reversalReference:=fmt.Sprintf("CS-REV-%d-%d",originalID,time.Now().UTC().UnixNano())
+	reversalReference:=fmt.Sprintf("CS-R-%d-%d",originalID,time.Now().UTC().Unix())
 	memo:=fmt.Sprintf("Reversal of %s",originalReference)
 	result,err:=tx.ExecContext(r.Context(),`INSERT INTO wallet_transfers(reference,sender_account_id,recipient_account_id,amount,currency,memo,status,idempotency_key,request_hash,reversal_of)
 		VALUES(?,?,?,?,'KES',?,'POSTED',?,?,?)`,reversalReference,recipientID,senderID,amount,memo,reversalKey,requestHash,originalID)
@@ -340,9 +340,16 @@ func (a *app) reverseWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	if _,err=tx.ExecContext(r.Context(),"UPDATE wallet_transfers SET status='REVERSED' WHERE id=? AND status='POSTED'",originalID); err!=nil {
 		writeError(w,500,"could not mark original transfer reversed"); return
 	}
+	var originalSenderUserID, originalRecipientUserID int64
+	if err:=tx.QueryRowContext(r.Context(),"SELECT user_id FROM wallet_accounts WHERE id=?",senderID).Scan(&originalSenderUserID); err!=nil {
+		writeError(w,500,"could not identify original sender"); return
+	}
+	if err:=tx.QueryRowContext(r.Context(),"SELECT user_id FROM wallet_accounts WHERE id=?",recipientID).Scan(&originalRecipientUserID); err!=nil {
+		writeError(w,500,"could not identify original recipient"); return
+	}
 	if _,err=tx.ExecContext(r.Context(),`INSERT INTO notifications(user_id,kind,title,message,reference) VALUES(?,?,?,?,?),(?,?,?,?,?)`,
-		mustWalletOwner(r.Context(),tx,senderID),"WALLET_TRANSFER_REVERSED","Transfer reversed",fmt.Sprintf("Transfer %s was reversed by Cardspace administration.",originalReference),reversalReference,
-		mustWalletOwner(r.Context(),tx,recipientID),"WALLET_TRANSFER_REVERSED","Transfer reversal",fmt.Sprintf("Transfer %s was reversed by Cardspace administration.",originalReference),reversalReference); err!=nil {
+		originalSenderUserID,"WALLET_TRANSFER_REVERSED","Transfer reversed",fmt.Sprintf("Transfer %s was reversed by Cardspace administration.",originalReference),reversalReference,
+		originalRecipientUserID,"WALLET_TRANSFER_REVERSED","Transfer reversal",fmt.Sprintf("Transfer %s was reversed by Cardspace administration.",originalReference),reversalReference); err!=nil {
 		writeError(w,500,"could not notify accounts about the reversal"); return
 	}
 	if err=tx.Commit(); err!=nil { writeError(w,500,"transfer reversal could not be committed"); return }
@@ -350,11 +357,6 @@ func (a *app) reverseWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w,201,map[string]any{"status":"REVERSED","original_reference":originalReference,"reversal_reference":reversalReference,"amount":amount,"currency":"KES"})
 }
 
-func mustWalletOwner(ctx context.Context, tx *sql.Tx, accountID int64) int64 {
-	var userID int64
-	_ = tx.QueryRowContext(ctx,"SELECT user_id FROM wallet_accounts WHERE id=?",accountID).Scan(&userID)
-	return userID
-}
 
 func (a *app) adminWalletRiskEvents(w http.ResponseWriter, r *http.Request) {
 	rows,err:=a.db.QueryContext(r.Context(),`SELECT e.id,e.user_id,u.email,e.transfer_id,e.event_type,e.severity,e.details,e.created_at
