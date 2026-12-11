@@ -251,6 +251,11 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decode(w, r, &in) { return }
 	in.Description = strings.TrimSpace(in.Description)
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey != "" && (len(idempotencyKey) < 8 || len(idempotencyKey) > 128) {
+		writeError(w, http.StatusBadRequest, "Idempotency-Key must contain 8 to 128 characters")
+		return
+	}
 	if in.CardID < 1 || in.Amount <= 0 || in.Description == "" || len(in.Description) > 200 {
 		writeError(w, http.StatusBadRequest, "card_id, positive amount and description are required")
 		return
@@ -261,6 +266,17 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil { writeError(w, http.StatusInternalServerError, "could not start transaction"); return }
 	defer tx.Rollback()
+
+	if idempotencyKey != "" {
+		var existing transaction
+		err := tx.QueryRowContext(r.Context(), "SELECT t.id,t.card_id,t.amount,t.description,t.created_at FROM transaction_idempotency i JOIN transactions t ON t.id=i.transaction_id WHERE i.user_id=? AND i.idempotency_key=?", uid(r), idempotencyKey).Scan(&existing.ID,&existing.CardID,&existing.Amount,&existing.Description,&existing.CreatedAt)
+		if err == nil {
+			if err := tx.Commit(); err != nil { writeError(w, 500, "could not complete idempotent request"); return }
+			writeJSON(w, http.StatusOK, existing)
+			return
+		}
+		if err != sql.ErrNoRows { writeError(w, 500, "could not check transaction request key"); return }
+	}
 
 	var status string
 	if err := tx.QueryRowContext(r.Context(), "SELECT status FROM cards WHERE id=? AND user_id=? FOR UPDATE", in.CardID, uid(r)).Scan(&status); err != nil {
@@ -310,6 +326,16 @@ func (a *app) createTransaction(w http.ResponseWriter, r *http.Request) {
 	if err != nil { writeError(w, http.StatusInternalServerError, "could not create transaction"); return }
 	id, err := res.LastInsertId()
 	if err != nil { writeError(w, http.StatusInternalServerError, "could not identify transaction"); return }
+	if idempotencyKey != "" {
+		if _, err := tx.ExecContext(r.Context(), "INSERT INTO transaction_idempotency(user_id,idempotency_key,transaction_id) VALUES(?,?,?)", uid(r), idempotencyKey, id); err != nil {
+			_ = tx.Rollback()
+			var existing transaction
+			lookupErr := a.db.QueryRowContext(r.Context(), "SELECT t.id,t.card_id,t.amount,t.description,t.created_at FROM transaction_idempotency i JOIN transactions t ON t.id=i.transaction_id WHERE i.user_id=? AND i.idempotency_key=?", uid(r), idempotencyKey).Scan(&existing.ID,&existing.CardID,&existing.Amount,&existing.Description,&existing.CreatedAt)
+			if lookupErr == nil { writeJSON(w, http.StatusOK, existing); return }
+			writeError(w, http.StatusInternalServerError, "could not save transaction request key")
+			return
+		}
+	}
 	if err := tx.Commit(); err != nil { writeError(w, http.StatusInternalServerError, "could not save transaction"); return }
 
 	a.audit(r, "TRANSACTION_CREATED", "TRANSACTION", id, fmt.Sprintf(`{"card_id":%d,"amount":%d}`, in.CardID, in.Amount))
