@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: cardspace-api
+    runtime: docker
+    region: frankfurt
+    plan: free
+    dockerfilePath: ./go-backend/Dockerfile
+    dockerContext: ./go-backend
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - go-backend/**
+        - render.yaml
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_DSN
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
