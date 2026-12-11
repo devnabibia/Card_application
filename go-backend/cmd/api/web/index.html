@@ -40,12 +40,19 @@
     <section id="app-view" class="app-layout" hidden>
       <aside class="sidebar">
         <a class="brand" href="#"><span class="brand-mark">C</span><span>cardspace</span></a>
-        <p class="nav-label">WORKSPACE</p>
-        <a class="nav-link active" href="#overview"><span>▦</span> Overview</a>
-        <a class="nav-link" href="#cards"><span>▤</span> My cards</a>
-        <a class="nav-link" href="#transactions"><span>↗</span> Transactions</a>
-        <a class="nav-link" href="#approvals"><span>✓</span> My approvals</a>
-        <a class="nav-link" id="admin-nav" href="#admin" hidden><span>⚙</span> Administration</a>
+        <details class="mobile-navigation">
+          <summary aria-label="Open navigation"><span></span><span></span><span></span></summary>
+          <div class="mobile-navigation-panel">
+            <p class="nav-label">WORKSPACE</p>
+            <nav aria-label="Main navigation">
+              <a class="nav-link active" href="#overview"><span>▦</span> Overview</a>
+              <a class="nav-link" href="#cards"><span>▤</span> My cards</a>
+              <a class="nav-link" href="#transactions"><span>↗</span> Transactions</a>
+              <a class="nav-link" href="#approvals"><span>✓</span> My approvals</a>
+              <a class="nav-link" id="admin-nav" href="#admin" hidden><span>⚙</span> Administration</a>
+            </nav>
+          </div>
+        </details>
         <div class="sidebar-bottom">
           <div class="profile-dot" id="avatar">U</div>
           <div class="profile-copy"><strong id="profile-email">Account</strong><small>Personal account</small></div>
