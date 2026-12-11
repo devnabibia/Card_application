@@ -30,6 +30,18 @@ func TestTokenRoundTrip(t *testing.T) {
     if got.ExpiresAt == nil || got.ExpiresAt.Time.Before(time.Now()) { t.Fatal("token should have a future expiry") }
 }
 
+
+func TestTOTPCodeVerification(t *testing.T) {
+	secret, err := newTOTPSecret()
+	if err != nil { t.Fatal(err) }
+	at := time.Date(2026, 12, 11, 8, 30, 0, 0, time.UTC)
+	code, err := totpCode(secret, at)
+	if err != nil { t.Fatal(err) }
+	if !verifyTOTP(secret, code, at) { t.Fatal("generated TOTP code should verify") }
+	if verifyTOTP(secret, "12x456", at) { t.Fatal("non-numeric TOTP code must not verify") }
+	if verifyTOTP(secret, "12345", at) { t.Fatal("short TOTP code must not verify") }
+}
+
 func TestAuthMiddleware(t *testing.T) {
     a := &app{jwtKey: []byte(strings.Repeat("k", 32))}
     called := false
@@ -72,11 +84,15 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if err := db.PingContext(ctx); err != nil { t.Fatalf("connect test database: %v", err) }
 	if err := migrate(ctx, db); err != nil { t.Fatalf("migrate test database: %v", err) }
 	if err := migrateControls(ctx, db); err != nil { t.Fatalf("migrate controls database: %v", err) }
+	if err := migrateMFA(ctx, db); err != nil { t.Fatalf("migrate MFA database: %v", err) }
 
 	a := &app{db: db, jwtKey: []byte(strings.Repeat("integration-secret-", 2))}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/register", a.register)
 	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.Handle("POST /api/v1/auth/mfa/setup", a.auth(http.HandlerFunc(a.setupMFA)))
+	mux.Handle("POST /api/v1/auth/mfa/enable", a.auth(http.HandlerFunc(a.enableMFA)))
+	mux.Handle("POST /api/v1/auth/mfa/disable", a.auth(http.HandlerFunc(a.disableMFA)))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
@@ -118,6 +134,18 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	login := call(http.MethodPost, "/api/v1/auth/login", fmt.Sprintf(`{"email":%q,"password":"integration-password"}`, email), "")
 	if login.Code != http.StatusOK { t.Fatalf("login status=%d body=%s", login.Code, login.Body.String()) }
 	token = decodeJSON(login)["access_token"].(string)
+	setupMFA := call(http.MethodPost, "/api/v1/auth/mfa/setup", `{}`, token)
+	if setupMFA.Code != http.StatusOK { t.Fatalf("MFA setup status=%d body=%s", setupMFA.Code, setupMFA.Body.String()) }
+	secret := decodeJSON(setupMFA)["secret"].(string)
+	code, err := totpCode(secret, time.Now().UTC())
+	if err != nil { t.Fatal(err) }
+	enableMFA := call(http.MethodPost, "/api/v1/auth/mfa/enable", fmt.Sprintf(`{"code":%q}`, code), token)
+	if enableMFA.Code != http.StatusOK { t.Fatalf("MFA enable status=%d body=%s", enableMFA.Code, enableMFA.Body.String()) }
+	challenge := call(http.MethodPost, "/api/v1/auth/login", fmt.Sprintf(`{"email":%q,"password":"integration-password"}`, email), "")
+	if challenge.Code != http.StatusOK || !strings.Contains(challenge.Body.String(), `"mfa_required":true`) { t.Fatalf("MFA login challenge status=%d body=%s", challenge.Code, challenge.Body.String()) }
+	mfaLogin := call(http.MethodPost, "/api/v1/auth/login", fmt.Sprintf(`{"email":%q,"password":"integration-password","mfa_code":%q}`, email, code), "")
+	if mfaLogin.Code != http.StatusOK { t.Fatalf("MFA login status=%d body=%s", mfaLogin.Code, mfaLogin.Body.String()) }
+	token = decodeJSON(mfaLogin)["access_token"].(string)
 	userData, _ := regData["user"].(map[string]any)
 	userID := int64(userData["id"].(float64))
 	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", userID)
