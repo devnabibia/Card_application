@@ -62,6 +62,21 @@ When running outside Compose, set `DATABASE_ADDRESS` to the MySQL host and port 
 
 The responsive web app is embedded into the Go binary and served from `/`. It supports registration/login, card listing and activation, adding/removing cards, transaction creation, description and date search, CSV export, date-range spending reports with card/day breakdowns, optional authenticator-based two-step verification, and an administrator dashboard for user roles, spending limits, approvals, risk alerts, security events, and audit history. The admin dashboard is visible only to accounts with the `ADMIN` role. Session tokens are kept in browser `sessionStorage` and cleared on sign out.
 
+## Encrypted automated database backups
+
+The repository includes a GitHub Actions workflow at `.github/workflows/database-backup.yml`. It runs daily at 02:30 UTC and can also be started manually from the Actions tab. Backups are compressed, encrypted with GPG AES-256, and uploaded as GitHub Actions artifacts with a 30-day retention period.
+
+Configure these repository Actions secrets before enabling the workflow:
+
+- `CARDSPACE_DB_HOST`
+- `CARDSPACE_DB_PORT` (optional; defaults to 3306)
+- `CARDSPACE_DB_NAME`
+- `CARDSPACE_DB_USER`
+- `CARDSPACE_DB_PASSWORD`
+- `CARDSPACE_BACKUP_PASSPHRASE` (use a long, unique passphrase and store it separately; it is required to restore backups)
+
+The workflow does not print database credentials or the backup passphrase. The Cardspace repository is currently public, so assume encrypted workflow artifacts may be accessible to other repository readers. The database dump is encrypted, but use a long, unique passphrase and keep it outside GitHub; if backups must be private, use a private repository or private external object storage. A restore drill is still required before treating these backups as a recovery guarantee. Railway-native scheduled backups are unavailable on the current workspace plan, so this workflow is the alternative.
+
 ## Migrating existing data
 
 Read [MIGRATION.md](MIGRATION.md) before importing your existing Python/MySQL records. The importer requires a separate empty target database and refuses to overwrite target rows.
@@ -170,6 +185,16 @@ Transfer requests require an `Idempotency-Key` header. Amounts are whole Kenyan 
 
 **Important:** This is an internal ledger foundation, not a live money service. Wallets start with a zero balance. There is currently no M-Pesa deposit/withdrawal, bank payout, cash-out, or live payment-provider settlement. Do not manually credit production wallets. Real-money funding and redemption must be integrated through an appropriately authorised payment provider and reviewed against applicable CBK requirements before public launch.
 
+
+### Wallet security, disputes and operations
+
+- Wallet transfer limits default to KES 70,000 per transfer, KES 150,000 per day and KES 500,000 per week. `GET /api/v1/wallet/limits` returns the signed-in user's limits. Administrators can set per-user values with `PUT /api/v1/admin/wallets/{userID}/limits`.
+- New sign-ins are recorded as device sessions. `GET /api/v1/wallet/sessions` lists sessions and `DELETE /api/v1/wallet/sessions/{sessionID}` revokes one device. Signing out continues to revoke all sessions.
+- `GET /api/v1/wallet/transfers/{transferID}/receipt` returns an account-scoped receipt. The web interface provides Print / Save as PDF.
+- Users can submit and track transfer disputes with `POST /api/v1/wallet/disputes` and `GET /api/v1/wallet/disputes`. Administrators review them at `GET /api/v1/admin/wallet/disputes` and update status with `PUT /api/v1/admin/wallet/disputes/{id}`. A dispute does not automatically reverse a posted transfer. Administrators can explicitly reverse a posted transfer with `POST /api/v1/admin/wallet/transfers/{id}/reverse`. Reversals create a compensating ledger transfer, mark the original as REVERSED, and require the recipient wallet to still hold the full amount; they are audited and cannot be applied twice.
+- Administrators can freeze or unfreeze a wallet with `PUT /api/v1/admin/wallets/{userID}/freeze` or `/unfreeze`. A frozen wallet cannot send or receive internal transfers.
+- Simple, explainable risk signals flag transfers of KES 50,000 or more and five or more transfers in a rolling ten-minute window. Review them at `GET /api/v1/admin/wallet/risk-events`. These heuristics are signals for review, not a guarantee of fraud detection.
+- `GET /api/v1/admin/wallet/reconciliation` checks posted transfers for missing or unbalanced ledger entries. Reconciliation reports inconsistencies; it does not silently modify financial records.
 
 ### Transaction PIN and notifications
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"encoding/hex"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -42,6 +44,7 @@ type app struct {
 type claims struct {
 	UserID int64 `json:"user_id"`
 	TokenVersion int64 `json:"token_version"`
+	SessionID string `json:"session_id,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -88,6 +91,7 @@ func main() {
 	if err = migrateMFA(ctx, db); err != nil { log.Fatalf("MFA migration: %v", err) }
 	if err = migrateWallet(ctx, db); err != nil { log.Fatalf("wallet migration: %v", err) }
 	if err = migratePaymentIdentity(ctx, db); err != nil { log.Fatalf("wallet identity migration: %v", err) }
+	if err = migrateHardening(ctx, db); err != nil { log.Fatalf("wallet hardening migration: %v", err) }
 
 	cache := redis.NewClient(&redis.Options{Addr:env("REDIS_ADDRESS","127.0.0.1:6379"), Password:os.Getenv("REDIS_PASSWORD")})
 	if err := cache.Ping(ctx).Err(); err != nil { log.Printf("Redis unavailable; continuing without cache: %v", err); cache = nil }
@@ -106,6 +110,12 @@ func main() {
 	mux.Handle("POST /api/v1/auth/mfa/disable", a.authLimiter.middleware(a.auth(http.HandlerFunc(a.disableMFA))))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
+	mux.Handle("GET /api/v1/wallet/limits", a.auth(http.HandlerFunc(a.walletLimits)))
+	mux.Handle("GET /api/v1/wallet/sessions", a.auth(http.HandlerFunc(a.listWalletSessions)))
+	mux.Handle("DELETE /api/v1/wallet/sessions/{id}", a.auth(http.HandlerFunc(a.revokeWalletSession)))
+	mux.Handle("POST /api/v1/wallet/disputes", a.auth(http.HandlerFunc(a.createWalletDispute)))
+	mux.Handle("GET /api/v1/wallet/disputes", a.auth(http.HandlerFunc(a.listWalletDisputes)))
+	mux.Handle("GET /api/v1/wallet/transfers/{id}/receipt", a.auth(http.HandlerFunc(a.walletReceipt)))
 	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
 	mux.Handle("GET /api/v1/wallet/statements", a.auth(http.HandlerFunc(a.walletStatement)))
 	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
@@ -143,6 +153,14 @@ func main() {
 	mux.Handle("GET /api/v1/admin/security-events", a.adminOnly(http.HandlerFunc(a.listSecurityEvents)))
 	mux.Handle("GET /api/v1/admin/metrics", a.adminOnly(http.HandlerFunc(a.adminMetrics)))
 	mux.Handle("GET /api/v1/admin/risk-alerts", a.adminOnly(http.HandlerFunc(a.listRiskAlerts)))
+	mux.Handle("PUT /api/v1/admin/wallets/{id}/limits", a.adminOnly(http.HandlerFunc(a.setWalletLimits)))
+	mux.Handle("PUT /api/v1/admin/wallets/{id}/freeze", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.setWalletFrozen(w,r,true) })))
+	mux.Handle("PUT /api/v1/admin/wallets/{id}/unfreeze", a.adminOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ a.setWalletFrozen(w,r,false) })))
+	mux.Handle("GET /api/v1/admin/wallet/disputes", a.adminOnly(http.HandlerFunc(a.adminWalletDisputes)))
+	mux.Handle("PUT /api/v1/admin/wallet/disputes/{id}", a.adminOnly(http.HandlerFunc(a.reviewWalletDispute)))
+	mux.Handle("GET /api/v1/admin/wallet/risk-events", a.adminOnly(http.HandlerFunc(a.adminWalletRiskEvents)))
+	mux.Handle("GET /api/v1/admin/wallet/reconciliation", a.adminOnly(http.HandlerFunc(a.walletReconciliation)))
+	mux.Handle("POST /api/v1/admin/wallet/transfers/{id}/reverse", a.adminOnly(http.HandlerFunc(a.reverseWalletTransfer)))
 	mux.Handle("PUT /api/v1/admin/risk-alerts/{id}", a.adminOnly(http.HandlerFunc(a.updateRiskAlert)))
 
 	webFS, err := fs.Sub(webFiles, "web")
@@ -195,7 +213,7 @@ func (a *app) register(w http.ResponseWriter,r *http.Request) {
 	if err!=nil { writeError(w,500,"could not create the default card"); return }
 	if err=tx.Commit(); err!=nil { writeError(w,500,"could not finish account creation"); return }
 	u:=user{ID:id,Email:in.Email,Role:"USER",CreatedAt:time.Now().UTC(),UpdatedAt:time.Now().UTC()}
-	token,err:=a.token(id); if err!=nil { writeError(w,500,"could not create session"); return }
+	token,err:=a.token(id,r); if err!=nil { writeError(w,500,"could not create session"); return }
 	writeJSON(w,201,map[string]any{"user":u,"access_token":token,"token_type":"bearer"})
 }
 
@@ -229,16 +247,28 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 	_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_SUCCESS")
 	_,_=a.db.ExecContext(r.Context(),"UPDATE cards SET status='ACTIVE' WHERE user_id=? AND label='SYSTEM CARD'",id)
 	if a.cache!=nil { _=a.cache.Del(r.Context(),summaryCacheKey(id)).Err() }
-	token,err:=a.token(id); if err!=nil { writeError(w,500,"could not create session"); return }
+	token,err:=a.token(id,r); if err!=nil { writeError(w,500,"could not create session"); return }
 	writeJSON(w,200,map[string]any{"access_token":token,"token_type":"bearer","role":role})
 }
 
-func (a *app) token(id int64)(string,error) {
+func (a *app) token(id int64, r *http.Request)(string,error) {
 	var version int64
 	if a.db != nil {
-		if err := a.db.QueryRow("SELECT token_version FROM users WHERE id=?", id).Scan(&version); err != nil { return "", err }
+		if err := a.db.QueryRowContext(r.Context(), "SELECT token_version FROM users WHERE id=?", id).Scan(&version); err != nil { return "", err }
 	}
-	c:=claims{UserID:id,TokenVersion:version,RegisteredClaims:jwt.RegisteredClaims{ExpiresAt:jwt.NewNumericDate(time.Now().Add(24*time.Hour)),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
+	expires := time.Now().UTC().Add(24*time.Hour)
+	sessionID := ""
+	if a.db != nil {
+		raw := make([]byte, 32)
+		if _, err := cryptorand.Read(raw); err != nil { return "", err }
+		sessionID = hex.EncodeToString(raw)
+		userAgent := r.UserAgent()
+		if len(userAgent)>255 { userAgent=userAgent[:255] }
+		ip := r.RemoteAddr
+		if len(ip)>64 { ip=ip[:64] }
+		if _,err:=a.db.ExecContext(r.Context(), "INSERT INTO login_sessions(session_id,user_id,user_agent,ip_address,expires_at) VALUES(?,?,?,?,?)",sessionID,id,userAgent,ip,expires); err!=nil { return "",err }
+	}
+	c:=claims{UserID:id,TokenVersion:version,SessionID:sessionID,RegisteredClaims:jwt.RegisteredClaims{ID:sessionID,ExpiresAt:jwt.NewNumericDate(expires),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256,c).SignedString(a.jwtKey)
 }
 
@@ -247,11 +277,14 @@ func (a *app) logout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not revoke sessions")
 		return
 	}
+	_, _ = a.db.ExecContext(r.Context(), "UPDATE login_sessions SET revoked_at=UTC_TIMESTAMP() WHERE user_id=? AND revoked_at IS NULL", uid(r))
 	writeJSON(w, http.StatusOK, map[string]string{"status":"signed_out","message":"All active sessions have been revoked"})
 }
 
 type contextKey string
 const userIDKey contextKey="userID"
+const sessionIDKey contextKey="sessionID"
+func currentSessionID(r *http.Request) string { v,_:=r.Context().Value(sessionIDKey).(string); return v }
 func (a *app) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		h:=strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer "))
@@ -266,7 +299,17 @@ func (a *app) auth(next http.Handler) http.Handler {
 				return
 			}
 		}
-		next.ServeHTTP(w,r.WithContext(context.WithValue(r.Context(),userIDKey,c.UserID)))
+		if c.SessionID != "" {
+			var active bool
+			if err := a.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM login_sessions WHERE session_id=? AND user_id=? AND revoked_at IS NULL AND expires_at>UTC_TIMESTAMP())", c.SessionID, c.UserID).Scan(&active); err != nil || !active {
+				writeError(w, http.StatusUnauthorized, "this device session has been revoked or expired; sign in again")
+				return
+			}
+			_, _ = a.db.ExecContext(r.Context(), "UPDATE login_sessions SET last_seen_at=UTC_TIMESTAMP() WHERE session_id=?", c.SessionID)
+		}
+		ctx := context.WithValue(r.Context(), userIDKey, c.UserID)
+		ctx = context.WithValue(ctx, sessionIDKey, c.SessionID)
+		next.ServeHTTP(w,r.WithContext(ctx))
 	})
 }
 func uid(r *http.Request) int64 { v,_:=r.Context().Value(userIDKey).(int64); return v }

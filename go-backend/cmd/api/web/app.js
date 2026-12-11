@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null, notifications: [], unreadNotifications: 0, hasWalletPIN: false };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null, notifications: [], unreadNotifications: 0, hasWalletPIN: false, walletLimits: null, walletDisputes: [], walletSessions: [] };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -27,10 +27,10 @@ function authMode() {
   $("auth-mfa-code").required = state.mfaChallenge;
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile, pinStatus, notifications] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile"), api("/api/v1/wallet/pin"), api("/api/v1/notifications")
+  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile, pinStatus, notifications, walletLimits, walletDisputes, walletSessions] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile"), api("/api/v1/wallet/pin"), api("/api/v1/notifications"), api("/api/v1/wallet/limits"), api("/api/v1/wallet/disputes"), api("/api/v1/wallet/sessions")
   ]);
-  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile; state.hasWalletPIN = Boolean(pinStatus.has_pin); state.notifications = notifications.items || []; state.unreadNotifications = notifications.unread_count || 0;
+  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile; state.walletLimits = walletLimits; state.walletDisputes = walletDisputes; state.walletSessions = walletSessions; state.hasWalletPIN = Boolean(pinStatus.has_pin); state.notifications = notifications.items || []; state.unreadNotifications = notifications.unread_count || 0;
   $("wallet-username").value = walletProfile.username || "";
   $("wallet-phone").value = walletProfile.phone_number || "";
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
@@ -39,7 +39,7 @@ async function loadDashboard() {
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report); renderWallet(wallet, walletHistory); renderNotifications(); updatePINStatus();
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report); renderWallet(wallet, walletHistory); renderWalletLimits(walletLimits); renderWalletDisputes(walletDisputes); renderWalletSessions(walletSessions); renderNotifications(); updatePINStatus();
   $("mfa-status").textContent = user.mfa_enabled ? "Authenticator verification is active for this account." : "Authenticator verification is currently off.";
   $("mfa-status-pill").textContent = user.mfa_enabled ? "ENABLED" : "DISABLED";
   $("mfa-setup-button").hidden = Boolean(user.mfa_enabled);
@@ -56,10 +56,31 @@ function renderNotifications() { $("notification-count").textContent = state.unr
 async function refreshNotifications() { const result = await api("/api/v1/notifications"); state.notifications = result.items || []; state.unreadNotifications = result.unread_count || 0; renderNotifications(); }
 function renderWallet(wallet, rows) {
   $("wallet-balance").textContent = `KES ${money(wallet?.balance)}`;
+  if (wallet?.frozen) $("wallet-balance").textContent += " · FROZEN";
   $("wallet-history").innerHTML = rows.length ? rows.map(item => {
     const sent = item.direction === "SENT";
-    return `<tr><td>${safe(item.reference)}</td><td><span class="role-pill">${safe(item.direction)}</span></td><td>${safe(item.counterparty)}</td><td>${safe(date(item.created_at))}</td><td class="amount-cell ${sent ? "wallet-debit" : "wallet-credit"}">${sent ? "−" : "+"}KES ${money(item.amount)}</td><td>${safe(item.status)}</td></tr>`;
-  }).join("") : '<tr><td colspan="6" class="empty-state">No wallet transfers yet.</td></tr>';
+    return `<tr><td>#${item.id}</td><td>${safe(item.reference)}</td><td><span class="role-pill">${safe(item.direction)}</span></td><td>${safe(item.counterparty)}</td><td>${safe(date(item.created_at))}</td><td class="amount-cell ${sent ? "wallet-debit" : "wallet-credit"}">${sent ? "−" : "+"}KES ${money(item.amount)}</td><td>${safe(item.status)}</td><td><button type="button" class="mini-action" data-wallet-receipt="${item.id}">Receipt</button></td></tr>`;
+  }).join("") : '<tr><td colspan="8" class="empty-state">No wallet transfers yet.</td></tr>';
+}
+function renderWalletLimits(limits) {
+  if (!limits) return;
+  $("wallet-limit-summary").textContent = `Transfer limits: KES ${money(limits.per_transfer_limit)} per transfer · KES ${money(limits.daily_limit)} daily · KES ${money(limits.weekly_limit)} weekly.`;
+  $("wallet-amount").max = String(limits.per_transfer_limit);
+}
+function renderWalletDisputes(rows) {
+  $("wallet-disputes").innerHTML = rows.length ? rows.map(d => `<tr><td>${safe(d.reference)}</td><td>${safe(d.reason.replaceAll("_"," "))}</td><td><span class="role-pill">${safe(d.status)}</span></td><td>${safe(date(d.created_at))}</td><td>${safe(d.admin_note || "—")}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-state">No disputes submitted.</td></tr>';
+}
+function renderWalletSessions(rows) {
+  $("wallet-sessions").innerHTML = rows.length ? rows.map(session => `<article class="session-item"><div><strong>${safe(session.user_agent || "Unknown device")}</strong><small>${safe(session.ip_address)} · Last active ${safe(date(session.last_seen_at))}</small><span class="role-pill">${session.current ? "THIS DEVICE" : session.revoked ? "REVOKED" : "ACTIVE"}</span></div>${session.revoked ? "" : session.current ? "<span class=\"role-pill\">Manage with sign out</span>" : `<button class="mini-action reject" type="button" data-session-revoke="${safe(session.id)}">Revoke</button>`}</article>`).join("") : '<p class="empty-state">No device sessions recorded yet. Sign in again after this update to register this device.</p>';
+}
+async function printWalletReceipt(id) {
+  try {
+    const receipt = await api(`/api/v1/wallet/transfers/${id}/receipt`);
+    const popup = window.open("", "_blank", "width=620,height=720");
+    if (!popup) { notice("Allow pop-ups to print or save your receipt."); return; }
+    popup.document.write(`<!doctype html><html><head><title>Cardspace receipt ${safe(receipt.reference)}</title><style>body{font:15px Arial,sans-serif;max-width:560px;margin:40px auto;padding:24px;color:#172033}h1{font-size:24px}p{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:12px 0}small{color:#68758a}@media print{button{display:none}}</style></head><body><h1>Cardspace</h1><small>Internal wallet transfer receipt</small><p><span>Reference</span><strong>${safe(receipt.reference)}</strong></p><p><span>Direction</span><strong>${safe(receipt.direction)}</strong></p><p><span>Amount</span><strong>KES ${money(receipt.amount)}</strong></p><p><span>Counterparty</span><strong>${safe(receipt.counterparty)}</strong></p><p><span>Memo</span><strong>${safe(receipt.memo || "—")}</strong></p><p><span>Status</span><strong>${safe(receipt.status)}</strong></p><p><span>Date</span><strong>${safe(date(receipt.created_at))}</strong></p><button onclick="window.print()">Print / Save as PDF</button></body></html>`);
+    popup.document.close();
+  } catch (error) { notice(error.message); }
 }
 function localDateInput(value) {
   const year = value.getFullYear();
@@ -122,8 +143,8 @@ function exportWalletStatementCSV() {
   document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
 }
 async function refreshWallet() {
-  const [wallet, rows] = await Promise.all([api("/api/v1/wallet"), api("/api/v1/wallet/transfers")]);
-  state.wallet = wallet; state.walletHistory = rows; renderWallet(wallet, rows);
+  const [wallet, rows, limits, disputes] = await Promise.all([api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/limits"), api("/api/v1/wallet/disputes")]);
+  state.wallet = wallet; state.walletHistory = rows; state.walletLimits = limits; state.walletDisputes = disputes; renderWallet(wallet, rows); renderWalletLimits(limits); renderWalletDisputes(disputes);
 }
 
 function cardspacePaymentPayload(email) {
@@ -324,24 +345,32 @@ function renderTransactionCardOptions() {
 async function refresh() { try { notice(""); await loadDashboard(); } catch (error) { notice(error.message); if (/token|unauthor/i.test(error.message)) signOut(); } }
 
 async function loadAdminDashboard() {
-  const [users, approvals, risks, audit, metrics, securityEvents] = await Promise.all([
+  const [users, approvals, risks, audit, metrics, securityEvents, walletRisks, walletDisputes, reconciliation] = await Promise.all([
     api("/api/v1/admin/users"), api("/api/v1/admin/approvals"),
     api("/api/v1/admin/risk-alerts"), api("/api/v1/admin/audit-logs"),
-    api("/api/v1/admin/metrics"), api("/api/v1/admin/security-events")
+    api("/api/v1/admin/metrics"), api("/api/v1/admin/security-events"),
+    api("/api/v1/admin/wallet/risk-events"), api("/api/v1/admin/wallet/disputes"), api("/api/v1/admin/wallet/reconciliation")
   ]);
   $("metric-users").textContent = metrics.registered_users ?? 0;
   $("metric-cards").textContent = metrics.cards ?? 0;
   $("metric-transactions").textContent = metrics.transactions ?? 0;
   $("metric-risks").textContent = metrics.open_risk_alerts ?? 0;
   $("admin-security-events").innerHTML = securityEvents.length ? securityEvents.map(e => "<tr><td><span class=\"role-pill\">" + safe(e.event_type) + "</span></td><td>" + safe(e.email) + "</td><td>" + safe(e.ip_address) + "</td><td>" + safe(date(e.created_at)) + "</td></tr>").join("") : '<tr><td colspan="4" class="empty-state">No sign-in events recorded.</td></tr>';
-  $("admin-users").innerHTML = users.length ? users.map(u => `<tr><td>${safe(u.email)}</td><td><span class="role-pill">${safe(u.role)}</span></td><td><select data-user-role="${u.id}" aria-label="Role for ${safe(u.email)}"><option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option><option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option></select></td></tr>`).join("") : '<tr><td colspan="3" class="empty-state">No users found.</td></tr>';
+  $("admin-users").innerHTML = users.length ? users.map(u => `<tr><td>#${u.id}</td><td>${safe(u.email)}</td><td><span class="role-pill">${safe(u.role)}</span></td><td><select data-user-role="${u.id}" aria-label="Role for ${safe(u.email)}"><option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option><option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option></select></td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No users found.</td></tr>';
   $("admin-approvals").innerHTML = approvals.length ? approvals.map(a => `<tr><td>#${a.id} · User ${a.user_id}<br><small>${safe(a.description)}</small></td><td>${money(a.amount)}</td><td><span class="role-pill">${safe(a.status)}</span></td><td>${a.status === "PENDING" ? `<div class="admin-actions"><button class="mini-action approve" data-approval="approve" data-id="${a.id}">Approve</button><button class="mini-action reject" data-approval="reject" data-id="${a.id}">Reject</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No approval requests.</td></tr>';
   $("admin-risks").innerHTML = risks.length ? risks.map(r => `<tr><td>${safe(r.message)}<br><small>User ${r.user_id} · Card ${r.card_id}</small></td><td><span class="severity ${safe(r.severity.toLowerCase())}">${safe(r.severity)}</span></td><td>${safe(r.status)}</td><td>${r.status === "OPEN" ? `<div class="admin-actions"><button class="mini-action" data-risk="REVIEWED" data-id="${r.id}">Reviewed</button><button class="mini-action reject" data-risk="DISMISSED" data-id="${r.id}">Dismiss</button></div>` : "—"}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No risk alerts.</td></tr>';
   $("admin-audit").innerHTML = audit.length ? audit.map(a => `<tr><td>${safe(a.action)}</td><td>${safe(a.entity_type)} #${a.entity_id}</td><td>${a.actor_user_id ?? "System"}</td><td>${safe(a.ip_address)}</td><td>${safe(date(a.created_at))}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-state">No audit events yet.</td></tr>';
+  $("admin-wallet-risks").innerHTML = walletRisks.length ? walletRisks.map(r => `<tr><td>${safe(r.email)}</td><td>${safe(r.event_type.replaceAll("_"," "))}<br><small>${safe(r.details)}</small></td><td><span class="severity ${safe(r.severity.toLowerCase())}">${safe(r.severity)}</span></td><td>${safe(date(r.created_at))}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No wallet risk signals.</td></tr>';
+  $("admin-wallet-disputes").innerHTML = walletDisputes.length ? walletDisputes.map(d => `<tr><td>${safe(d.email)}<br><small>${safe(d.reference)}</small></td><td>${safe(d.reason.replaceAll("_"," "))}</td><td>${safe(d.status)}</td><td>${d.status === "OPEN" || d.status === "REVIEWING" ? `<button class="mini-action" data-wallet-dispute-review="${d.id}">Review</button>` : safe(d.admin_note || "—")}</td></tr>`).join("") : '<tr><td colspan="4" class="empty-state">No wallet disputes.</td></tr>';
+  $("admin-wallet-reconciliation").textContent = reconciliation.status === "BALANCED" ? `Balanced: ${reconciliation.posted_transfers} posted transfers and ${reconciliation.ledger_entries} ledger entries.` : `Attention: ${reconciliation.issue_count} ledger inconsistencies found across ${reconciliation.posted_transfers} transfers.`;
 }
 
 async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; state.mfaChallenge = false; showAuth(); authMode(); } }
 $("wallet-show-qr").addEventListener("click", showMyPaymentQR);
+$("wallet-history").addEventListener("click", async event => { const button = event.target.closest("[data-wallet-receipt]"); if (button) await printWalletReceipt(button.dataset.walletReceipt); });
+$("wallet-sessions").addEventListener("click", async event => { const button = event.target.closest("[data-session-revoke]"); if (!button) return; if (!confirm("Revoke this device session?")) return; try { await api(`/api/v1/wallet/sessions/${encodeURIComponent(button.dataset.sessionRevoke)}`, {method:"DELETE"}); const sessions=await api("/api/v1/wallet/sessions"); state.walletSessions=sessions; renderWalletSessions(sessions); notice("Device session revoked."); } catch(error) { notice(error.message); } });
+$("sessions-refresh").addEventListener("click", async () => { try { const sessions=await api("/api/v1/wallet/sessions"); state.walletSessions=sessions; renderWalletSessions(sessions); } catch(error) { notice(error.message); } });
+$("wallet-dispute-form").addEventListener("submit", async event => { event.preventDefault(); try { const result=await api("/api/v1/wallet/disputes",{method:"POST",body:JSON.stringify({transfer_id:Number($("wallet-dispute-transfer").value),reason:$("wallet-dispute-reason").value,details:$("wallet-dispute-details").value.trim()})}); $("wallet-dispute-form").reset(); await refreshWallet(); notice(result.message || "Dispute submitted."); } catch(error) { notice(error.message); } });
 $("notification-toggle").addEventListener("click", async () => { const panel = $("notifications-panel"); panel.hidden = !panel.hidden; if (!panel.hidden) { try { await refreshNotifications(); } catch (error) { notice(error.message); } } });
 $("notifications-mark-all").addEventListener("click", async () => { try { await api("/api/v1/notifications/read-all", {method:"POST"}); await refreshNotifications(); } catch (error) { notice(error.message); } });
 $("notifications-list").addEventListener("click", async event => { const button = event.target.closest("[data-notification-read]"); if (!button) return; try { await api(`/api/v1/notifications/${button.dataset.notificationRead}/read`, {method:"POST"}); await refreshNotifications(); } catch (error) { notice(error.message); } });
@@ -351,6 +380,21 @@ $("wallet-stop-scan").addEventListener("click", stopWalletQRScanner);
 document.addEventListener("visibilitychange", () => { if (document.hidden) stopWalletQRScanner(); });
 $("wallet-statement-run").addEventListener("click", loadWalletStatement);
 $("wallet-statement-export").addEventListener("click", exportWalletStatementCSV);
+$("admin-wallet-reversal-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const id = $("admin-wallet-reversal-id").value;
+  if (!confirm("Reverse this posted transfer? This creates an audited compensating transfer. It cannot be undone automatically, and the recipient must still have enough funds.")) return;
+  try {
+    const result = await api(`/api/v1/admin/wallet/transfers/${id}/reverse`, {method:"POST"});
+    $("admin-wallet-reversal-form").reset();
+    await loadAdminDashboard();
+    notice(`Transfer reversed. New reference: ${result.reversal_reference}`);
+  } catch (error) { notice(error.message); }
+});
+$("admin-wallet-reconcile").addEventListener("click", async () => { try { const result=await api("/api/v1/admin/wallet/reconciliation"); $("admin-wallet-reconciliation").textContent = result.status === "BALANCED" ? `Balanced: ${result.posted_transfers} posted transfers and ${result.ledger_entries} ledger entries.` : `Attention: ${result.issue_count} ledger inconsistencies found.`; } catch(error) { notice(error.message); } });
+$("admin-wallet-freeze-form").addEventListener("submit", async event => { event.preventDefault(); const id=$("admin-wallet-user-id").value; const action=$("admin-wallet-freeze-action").value; try { await api(`/api/v1/admin/wallets/${id}/${action}`,{method:"PUT"}); notice(action === "freeze" ? "Wallet frozen." : "Wallet unfrozen."); } catch(error) { notice(error.message); } });
+$("admin-wallet-limit-form").addEventListener("submit", async event => { event.preventDefault(); const id=$("admin-wallet-limit-user").value; try { await api(`/api/v1/admin/wallets/${id}/limits`,{method:"PUT",body:JSON.stringify({per_transfer_limit:Number($("admin-wallet-limit-transfer").value),daily_limit:Number($("admin-wallet-limit-daily").value),weekly_limit:Number($("admin-wallet-limit-weekly").value)})}); notice("Wallet limits updated."); } catch(error) { notice(error.message); } });
+$("admin-wallet-disputes").addEventListener("click", async event => { const button=event.target.closest("[data-wallet-dispute-review]"); if (!button) return; const note=prompt("Add an investigation note (optional):") || ""; const status=prompt("Enter status: REVIEWING, RESOLVED or REJECTED","REVIEWING"); if (!status) return; try { await api(`/api/v1/admin/wallet/disputes/${button.dataset.walletDisputeReview}`,{method:"PUT",body:JSON.stringify({status,note})}); await loadAdminDashboard(); notice("Dispute status updated."); } catch(error) { notice(error.message); } });
 $("wallet-refresh").addEventListener("click", async () => {
   try { await refreshWallet(); notice("Wallet refreshed."); }
   catch (error) { notice(error.message); }

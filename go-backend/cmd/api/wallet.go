@@ -21,6 +21,7 @@ type walletAccount struct {
 	Currency string `json:"currency"`
 	Balance int64 `json:"balance"`
 	CreatedAt time.Time `json:"created_at"`
+	Frozen bool `json:"frozen"`
 }
 
 type walletTransfer struct {
@@ -120,11 +121,12 @@ func (a *app) walletBalance(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not calculate wallet balance"); return
 	}
 	var created time.Time
-	if err := tx.QueryRowContext(r.Context(), "SELECT created_at FROM wallet_accounts WHERE id=?", accountID).Scan(&created); err != nil {
+	var frozen bool
+	if err := tx.QueryRowContext(r.Context(), "SELECT created_at,is_frozen FROM wallet_accounts WHERE id=?", accountID).Scan(&created,&frozen); err != nil {
 		writeError(w, 500, "could not read wallet account"); return
 	}
 	if err := tx.Commit(); err != nil { writeError(w, 500, "could not load wallet"); return }
-	writeJSON(w, 200, walletAccount{ID:accountID, UserID:uid(r), Currency:"KES", Balance:balance, CreatedAt:created})
+	writeJSON(w, 200, walletAccount{ID:accountID, UserID:uid(r), Currency:"KES", Balance:balance, CreatedAt:created, Frozen:frozen})
 }
 
 func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +203,15 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "could not lock wallet accounts"); return
 		}
 	}
+	var senderFrozen, recipientFrozen bool
+	if err := tx.QueryRowContext(r.Context(), "SELECT is_frozen FROM wallet_accounts WHERE id=?", senderAccountID).Scan(&senderFrozen); err != nil {
+		writeError(w,500,"could not verify sender wallet status"); return
+	}
+	if err := tx.QueryRowContext(r.Context(), "SELECT is_frozen FROM wallet_accounts WHERE id=?", recipientAccountID).Scan(&recipientFrozen); err != nil {
+		writeError(w,500,"could not verify recipient wallet status"); return
+	}
+	if senderFrozen { writeError(w,http.StatusForbidden,"your wallet is frozen; transfers are disabled"); return }
+	if recipientFrozen { writeError(w,http.StatusConflict,"the recipient wallet is temporarily unable to receive transfers"); return }
 
 	var existingID int64
 	var existingHash string
@@ -213,6 +224,9 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != sql.ErrNoRows { writeError(w, 500, "could not check transfer request key"); return }
 
+	if err := checkWalletTransferLimits(r.Context(), tx, uid(r), senderAccountID, in.Amount); err != nil {
+		writeError(w,http.StatusConflict,err.Error()); return
+	}
 	var balance int64
 	if err := tx.QueryRowContext(r.Context(), "SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries WHERE account_id=?", senderAccountID).Scan(&balance); err != nil {
 		writeError(w, 500, "could not check wallet balance"); return
@@ -230,6 +244,9 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := tx.ExecContext(r.Context(), "INSERT INTO wallet_entries(transfer_id,account_id,amount_signed) VALUES(?,?,?)", transferID, recipientAccountID, in.Amount); err != nil {
 		writeError(w, 500, "could not post recipient ledger entry"); return
+	}
+	if err := a.walletRiskCheck(r.Context(),tx,uid(r),transferID,senderAccountID,in.Amount); err != nil {
+		writeError(w,500,"could not evaluate transfer risk"); return
 	}
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO notifications(user_id,kind,title,message,reference) VALUES(?,?,?,?,?),(?,?,?,?,?)`,
 		uid(r), "WALLET_TRANSFER_SENT", "Transfer sent", fmt.Sprintf("You sent KES %d to a Cardspace user.", in.Amount), reference,
