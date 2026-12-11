@@ -65,7 +65,7 @@ function exportTransactionsCSV() {
     ["Date", "Description", "Card", "Amount"],
     ...state.transactions.map(tx => [tx.date_created, tx.description, cards.get(tx.card_id) || "Card", tx.amount])
   ];
-  const csv = "\\uFEFF" + rows.map(row => row.map(quote).join(",")).join("\\r\\n");
+  const csv = "\uFEFF" + rows.map(row => row.map(quote).join(",")).join("\r\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
