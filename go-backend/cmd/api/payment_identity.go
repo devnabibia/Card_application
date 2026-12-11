@@ -77,9 +77,3 @@ func (a *app) resolveWalletRecipient(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w,200,map[string]string{"recipient_email":email})
 }
 
-func (a *app) mpesaUnavailable(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w,http.StatusServiceUnavailable,map[string]string{
-		"status":"not_configured",
-		"message":"M-Pesa is not connected yet. Configure Cardspace Daraja sandbox credentials before initiating real payment requests.",
-	})
-}
