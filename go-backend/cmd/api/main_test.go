@@ -283,7 +283,9 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	if wallet.Code != http.StatusOK || !strings.Contains(wallet.Body.String(), `"currency":"KES"`) { t.Fatalf("wallet creation failed: %d %s", wallet.Code, wallet.Body.String()) }
 	otherWallet := call(http.MethodGet, "/api/v1/wallet", "", otherToken)
 	if otherWallet.Code != http.StatusOK { t.Fatalf("recipient wallet creation failed: %d %s", otherWallet.Code, otherWallet.Body.String()) }
-	insufficient := callWithKey(http.MethodPost, "/api/v1/wallet/transfers", fmt.Sprintf(`{"recipient_email":%q,"amount":100,"memo":"test"}`, otherEmail), token, "wallet-test-"+suffix)
+	pinSetup := call(http.MethodPut, "/api/v1/wallet/pin", `{"pin":"123456"}`, token)
+	if pinSetup.Code != http.StatusOK { t.Fatalf("transaction PIN setup failed: %d %s", pinSetup.Code, pinSetup.Body.String()) }
+	insufficient := callWithKey(http.MethodPost, "/api/v1/wallet/transfers", fmt.Sprintf(`{"recipient_email":%q,"amount":100,"memo":"test","pin":"123456"}`, otherEmail), token, "wallet-test-"+suffix)
 	if insufficient.Code != http.StatusConflict || !strings.Contains(insufficient.Body.String(), "insufficient wallet balance") { t.Fatalf("wallet must reject unfunded transfer: %d %s", insufficient.Code, insufficient.Body.String()) }
 	crossUser := call(http.MethodGet, fmt.Sprintf("/api/v1/cards/%d", cardID), "", otherToken)
 	if crossUser.Code != http.StatusNotFound { t.Fatalf("cross-user card access status=%d, want 404", crossUser.Code) }
