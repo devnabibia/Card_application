@@ -86,7 +86,7 @@
         </section>
 
         <section id="transactions" class="section">
-          <div class="section-heading"><div><h2>Recent transactions</h2><p class="muted">Record and search your card activity.</p></div><button id="show-transaction-form" class="primary">＋ Add transaction</button></div>
+          <div class="section-heading"><div><h2>Recent transactions</h2><p class="muted">Record, search and export your card activity.</p></div><div class="admin-actions"><button id="export-transactions" class="secondary" type="button" disabled>↓ Export CSV</button><button id="show-transaction-form" class="primary">＋ Add transaction</button></div></div>
           <form id="transaction-form" class="inline-form" hidden>
             <label>Card<select id="transaction-card" required></select></label>
             <label>Amount (integer units)<input id="transaction-amount" type="number" min="1" step="1" placeholder="e.g. 2500" required></label>
