@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
@@ -70,6 +72,15 @@ func migrateHardening(ctx context.Context, db *sql.DB) error {
 	for _, statement := range statements {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("hardening migration: %w", err)
+		}
+	}
+	var reversalColumn int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wallet_transfers' AND COLUMN_NAME='reversal_of'").Scan(&reversalColumn); err != nil {
+		return fmt.Errorf("check transfer reversal column: %w", err)
+	}
+	if reversalColumn == 0 {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE wallet_transfers ADD COLUMN reversal_of BIGINT NULL, ADD UNIQUE KEY unique_wallet_reversal(reversal_of), ADD CONSTRAINT fk_wallet_reversal_original FOREIGN KEY(reversal_of) REFERENCES wallet_transfers(id) ON DELETE RESTRICT"); err != nil {
+			return fmt.Errorf("add transfer reversal reference: %w", err)
 		}
 	}
 	var frozenColumn int
@@ -285,6 +296,64 @@ func (a *app) setWalletFrozen(w http.ResponseWriter, r *http.Request, frozen boo
 	action:="WALLET_UNFROZEN"; status:="ACTIVE"; if frozen { action="WALLET_FROZEN"; status="FROZEN" }
 	a.audit(r,action,"USER",userID,"{}")
 	writeJSON(w,200,map[string]string{"status":status})
+}
+
+
+func (a *app) reverseWalletTransfer(w http.ResponseWriter, r *http.Request) {
+	originalID, ok := pathID(w, r)
+	if !ok { return }
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil { writeError(w,500,"could not start transfer reversal"); return }
+	defer tx.Rollback()
+	var senderID, recipientID, amount int64
+	var originalReference, status string
+	err = tx.QueryRowContext(r.Context(),"SELECT sender_account_id,recipient_account_id,amount,reference,status FROM wallet_transfers WHERE id=? FOR UPDATE",originalID).Scan(&senderID,&recipientID,&amount,&originalReference,&status)
+	if err == sql.ErrNoRows { writeError(w,404,"wallet transfer not found"); return }
+	if err != nil { writeError(w,500,"could not load original transfer"); return }
+	if status != "POSTED" { writeError(w,409,"only a posted transfer can be reversed, and it may only be reversed once"); return }
+	accountIDs:=[]int64{senderID,recipientID}
+	if accountIDs[0]>accountIDs[1] { accountIDs[0],accountIDs[1]=accountIDs[1],accountIDs[0] }
+	for _,accountID:=range accountIDs {
+		var lockedID int64
+		if err:=tx.QueryRowContext(r.Context(),"SELECT id FROM wallet_accounts WHERE id=? FOR UPDATE",accountID).Scan(&lockedID); err!=nil {
+			writeError(w,500,"could not lock wallet accounts for reversal"); return
+		}
+	}
+	var recipientBalance int64
+	if err:=tx.QueryRowContext(r.Context(),"SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries WHERE account_id=?",recipientID).Scan(&recipientBalance); err!=nil {
+		writeError(w,500,"could not verify funds for reversal"); return
+	}
+	if recipientBalance < amount { writeError(w,409,"the recipient wallet no longer has enough funds to reverse this transfer"); return }
+	reversalKey:=fmt.Sprintf("admin-reversal-%d",originalID)
+	hash:=sha256.Sum256([]byte(fmt.Sprintf("%d|%d|%d|reverse|%s",originalID,senderID,recipientID,originalReference)))
+	requestHash:=hex.EncodeToString(hash[:])
+	reversalReference:=fmt.Sprintf("CS-REV-%d-%d",originalID,time.Now().UTC().UnixNano())
+	memo:=fmt.Sprintf("Reversal of %s",originalReference)
+	result,err:=tx.ExecContext(r.Context(),`INSERT INTO wallet_transfers(reference,sender_account_id,recipient_account_id,amount,currency,memo,status,idempotency_key,request_hash,reversal_of)
+		VALUES(?,?,?,?,'KES',?,'POSTED',?,?,?)`,reversalReference,recipientID,senderID,amount,memo,reversalKey,requestHash,originalID)
+	if err!=nil { writeError(w,409,"a reversal already exists or could not be created"); return }
+	reversalID,err:=result.LastInsertId()
+	if err!=nil { writeError(w,500,"could not identify reversal"); return }
+	if _,err=tx.ExecContext(r.Context(),"INSERT INTO wallet_entries(transfer_id,account_id,amount_signed) VALUES(?,?,?),(?,?,?)",reversalID,recipientID,-amount,reversalID,senderID,amount); err!=nil {
+		writeError(w,500,"could not post reversal ledger entries"); return
+	}
+	if _,err=tx.ExecContext(r.Context(),"UPDATE wallet_transfers SET status='REVERSED' WHERE id=? AND status='POSTED'",originalID); err!=nil {
+		writeError(w,500,"could not mark original transfer reversed"); return
+	}
+	if _,err=tx.ExecContext(r.Context(),`INSERT INTO notifications(user_id,kind,title,message,reference) VALUES(?,?,?,?,?),(?,?,?,?,?)`,
+		mustWalletOwner(r.Context(),tx,senderID),"WALLET_TRANSFER_REVERSED","Transfer reversed",fmt.Sprintf("Transfer %s was reversed by Cardspace administration.",originalReference),reversalReference,
+		mustWalletOwner(r.Context(),tx,recipientID),"WALLET_TRANSFER_REVERSED","Transfer reversal",fmt.Sprintf("Transfer %s was reversed by Cardspace administration.",originalReference),reversalReference); err!=nil {
+		writeError(w,500,"could not notify accounts about the reversal"); return
+	}
+	if err=tx.Commit(); err!=nil { writeError(w,500,"transfer reversal could not be committed"); return }
+	a.audit(r,"WALLET_TRANSFER_REVERSED","WALLET_TRANSFER",originalID,fmt.Sprintf(`{"reversal_id":%d,"reversal_reference":%q}`,reversalID,reversalReference))
+	writeJSON(w,201,map[string]any{"status":"REVERSED","original_reference":originalReference,"reversal_reference":reversalReference,"amount":amount,"currency":"KES"})
+}
+
+func mustWalletOwner(ctx context.Context, tx *sql.Tx, accountID int64) int64 {
+	var userID int64
+	_ = tx.QueryRowContext(ctx,"SELECT user_id FROM wallet_accounts WHERE id=?",accountID).Scan(&userID)
+	return userID
 }
 
 func (a *app) adminWalletRiskEvents(w http.ResponseWriter, r *http.Request) {
