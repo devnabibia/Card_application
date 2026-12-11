@@ -107,6 +107,7 @@ func main() {
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/wallet", a.auth(http.HandlerFunc(a.walletBalance)))
 	mux.Handle("GET /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.walletHistory)))
+	mux.Handle("GET /api/v1/wallet/statements", a.auth(http.HandlerFunc(a.walletStatement)))
 	mux.Handle("POST /api/v1/wallet/transfers", a.auth(http.HandlerFunc(a.sendWalletTransfer)))
 	mux.Handle("GET /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
 	mux.Handle("PUT /api/v1/wallet/profile", a.auth(http.HandlerFunc(a.walletProfile)))
