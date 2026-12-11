@@ -306,6 +306,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	otherUser := otherData["user"].(map[string]any)
 	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", int64(otherUser["id"].(float64)))
 	defer func() {
+		_, _ = db.ExecContext(context.Background(), "DELETE FROM wallet_disputes WHERE user_id IN (?,?)", userID, int64(otherUser["id"].(float64)))
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM wallet_entries WHERE transfer_id IN (
 			SELECT id FROM wallet_transfers WHERE sender_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))
 			OR recipient_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))
