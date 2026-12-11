@@ -90,12 +90,50 @@
           <div class="wallet-grid">
             <article class="wallet-balance"><span>AVAILABLE BALANCE</span><strong id="wallet-balance">KES 0</strong><small>Kenyan shillings · Internal Cardspace balance</small></article>
             <article class="admin-panel wallet-send"><h3>Send money</h3><form id="wallet-send-form" class="inline-form wallet-form">
-              <label>Recipient email<input id="wallet-recipient" type="email" autocomplete="off" maxlength="190" placeholder="recipient@example.com" required></label>
+              <label>Recipient email, username or phone<input id="wallet-recipient" type="text" autocomplete="off" maxlength="190" placeholder="@username, 0712345678 or email" required></label>
               <label>Amount (KES)<input id="wallet-amount" type="number" min="1" max="70000" step="1" placeholder="e.g. 500" required></label>
               <label>Note (optional)<input id="wallet-memo" type="text" maxlength="140" placeholder="What is this for?"></label>
               <button id="wallet-send-button" class="primary" type="submit">Send money</button>
-            </form><p class="muted security-note">Transfers are internal Cardspace ledger entries only. This does not deposit to or withdraw from M-Pesa or a bank.</p></article>
+            </form><p class="muted security-note">Transfers move funds only between Cardspace wallets.</p></article>
           </div>
+          <div class="wallet-qr-grid">
+            <article class="admin-panel wallet-qr-panel">
+              <div><h3>My payment QR</h3><p class="muted">Let another Cardspace user scan this code to pay you.</p></div>
+              <div class="wallet-qr-actions"><button id="wallet-show-qr" class="secondary" type="button">Show my QR</button><button id="wallet-scan-qr" class="primary" type="button">Scan to pay</button></div>
+              <div id="wallet-qr-display" class="wallet-qr-display" hidden><div id="wallet-qr-code" aria-label="Your Cardspace payment QR code"></div><strong id="wallet-qr-email"></strong><small>Cardspace internal wallet only</small></div>
+              <div id="wallet-qr-scanner" class="wallet-qr-scanner" hidden><video id="wallet-qr-video" playsinline muted></video><button id="wallet-stop-scan" class="secondary" type="button">Stop camera</button></div>
+              <p class="muted security-note">QR codes identify your Cardspace account. Review the recipient and amount before confirming a payment.</p>
+            </article>
+          </div>
+          <div class="wallet-qr-grid">
+            <article class="admin-panel">
+              <h3>Your Cardspace payment details</h3>
+              <p class="muted">Set a unique username and a Kenyan phone number so people can find you without your email.</p>
+              <form id="wallet-profile-form" class="inline-form wallet-form">
+                <label>Username<input id="wallet-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" placeholder="e.g. dennis_01"></label>
+                <label>Phone number<input id="wallet-phone" type="tel" placeholder="0712345678 or 254712345678"></label>
+                <button class="primary" type="submit">Save payment details</button>
+              </form>
+            </article>
+
+          </div>
+          <article class="admin-panel wallet-statement-panel">
+            <div class="section-heading"><div><h3>Wallet statements</h3><p class="muted">Choose a date range to review your posted Cardspace transfers.</p></div></div>
+            <div class="report-filters wallet-statement-filters">
+              <label>From<input id="wallet-statement-from" type="date" required></label>
+              <label>To<input id="wallet-statement-to" type="date" required></label>
+              <button id="wallet-statement-run" class="primary" type="button">Generate statement</button>
+              <button id="wallet-statement-export" class="secondary" type="button" disabled>Export CSV</button>
+            </div>
+            <div class="stats-grid report-summary wallet-statement-summary">
+              <article class="stat-card"><span class="stat-label">Opening balance</span><strong id="wallet-statement-opening">—</strong><small>At start of period</small></article>
+              <article class="stat-card"><span class="stat-label">Money sent</span><strong id="wallet-statement-sent">—</strong><small>Posted transfers</small></article>
+              <article class="stat-card"><span class="stat-label">Money received</span><strong id="wallet-statement-received">—</strong><small>Posted transfers</small></article>
+              <article class="stat-card"><span class="stat-label">Closing balance</span><strong id="wallet-statement-closing">—</strong><small>At end of period</small></article>
+            </div>
+            <div class="table-wrap"><table><thead><tr><th>Date</th><th>Reference</th><th>Direction</th><th>Other account</th><th>Memo</th><th class="amount-cell">Amount</th></tr></thead><tbody id="wallet-statement-rows"><tr><td colspan="6" class="empty-state">Choose dates and generate a statement.</td></tr></tbody></table></div>
+            <p id="wallet-statement-note" class="muted" aria-live="polite">Statements include posted internal Cardspace transfers only. Maximum date range: 366 days.</p>
+          </article>
           <div class="section-heading wallet-history-heading"><div><h3>Wallet activity</h3><p class="muted">Your latest incoming and outgoing transfers.</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Direction</th><th>Other account</th><th>Date</th><th class="amount-cell">Amount</th><th>Status</th></tr></thead><tbody id="wallet-history"><tr><td colspan="6" class="empty-state">Loading wallet activity…</td></tr></tbody></table></div>
         </section>
@@ -207,6 +245,7 @@
       </div>
     </section>
   </main>
-  <script src="/app.js?v=20261211-wallet" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <script src="/app.js?v=20261211-qr-payments" defer></script>
 </body>
 </html>

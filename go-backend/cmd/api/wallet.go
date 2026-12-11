@@ -107,15 +107,18 @@ func (a *app) walletBalance(w http.ResponseWriter, r *http.Request) {
 func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RecipientEmail string `json:"recipient_email"`
+		RecipientIdentifier string `json:"recipient_identifier"`
 		Amount int64 `json:"amount"`
 		Memo string `json:"memo"`
 	}
 	if !decode(w, r, &in) { return }
 	in.RecipientEmail = strings.ToLower(strings.TrimSpace(in.RecipientEmail))
+	in.RecipientIdentifier = strings.TrimSpace(in.RecipientIdentifier)
 	in.Memo = strings.TrimSpace(in.Memo)
-	parsed, emailErr := mail.ParseAddress(in.RecipientEmail)
-	if emailErr != nil || parsed.Address != in.RecipientEmail || len(in.RecipientEmail) > 190 {
-		writeError(w, 400, "a valid recipient email is required"); return
+	identifier := in.RecipientIdentifier
+	if identifier == "" { identifier = in.RecipientEmail }
+	if identifier == "" || len(identifier) > 190 {
+		writeError(w, 400, "a recipient email, username or registered phone number is required"); return
 	}
 	if in.Amount < 1 || in.Amount > 70000 {
 		writeError(w, 400, "amount must be between KES 1 and KES 70,000"); return
@@ -125,8 +128,28 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 	if key == "" || len(key) > 100 { writeError(w, 400, "a unique Idempotency-Key header is required"); return }
 
 	var recipientUserID int64
-	if err := a.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=?", in.RecipientEmail).Scan(&recipientUserID); err != nil {
-		if err == sql.ErrNoRows { writeError(w, 404, "Cardspace recipient not found"); return }
+	var lookupErr error
+	if strings.Contains(identifier, "@") && !strings.HasPrefix(identifier, "@") {
+		normalizedEmail := strings.ToLower(identifier)
+		parsed, emailErr := mail.ParseAddress(normalizedEmail)
+		if emailErr != nil || parsed.Address != normalizedEmail {
+			writeError(w, 400, "enter a valid email, username or registered phone number"); return
+		}
+		lookupErr = a.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=?", normalizedEmail).Scan(&recipientUserID)
+	} else {
+		phone := normalizeKenyaPhone(identifier)
+		if kenyaPhonePattern.MatchString(phone) {
+			lookupErr = a.db.QueryRowContext(r.Context(), "SELECT user_id FROM wallet_profiles WHERE phone_number=?", phone).Scan(&recipientUserID)
+		} else {
+			username := strings.ToLower(strings.TrimPrefix(identifier, "@"))
+			if !usernamePattern.MatchString(username) {
+				writeError(w, 400, "enter a valid email, username or registered Kenyan phone number"); return
+			}
+			lookupErr = a.db.QueryRowContext(r.Context(), "SELECT user_id FROM wallet_profiles WHERE username=?", username).Scan(&recipientUserID)
+		}
+	}
+	if lookupErr != nil {
+		if lookupErr == sql.ErrNoRows { writeError(w, 404, "no Cardspace account matches that recipient"); return }
 		writeError(w, 500, "could not find recipient"); return
 	}
 	if recipientUserID == uid(r) { writeError(w, 400, "you cannot transfer money to your own wallet"); return }
@@ -193,27 +216,98 @@ func (a *app) writeWalletTransfer(w http.ResponseWriter, r *http.Request, transf
 	err := a.db.QueryRowContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN t.sender_account_id=viewer.id THEN 'SENT' ELSE 'RECEIVED' END,
 		t.amount,t.currency,
-		CASE WHEN t.sender_account_id=viewer.id THEN recipient.email ELSE sender.email END,
+		CASE WHEN t.sender_account_id=viewer.id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
 		t.memo,t.status,t.created_at
 		FROM wallet_transfers t
 		JOIN wallet_accounts viewer ON (viewer.id=t.sender_account_id OR viewer.id=t.recipient_account_id) AND viewer.user_id=?
 		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
 		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
+		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
 		WHERE t.id=? LIMIT 1`, viewerID, transferID).Scan(&item.ID,&item.Reference,&item.Direction,&item.Amount,&item.Currency,&item.Counterparty,&item.Memo,&item.Status,&item.CreatedAt)
 	if err != nil { writeError(w, 500, "transfer was posted but could not be loaded"); return }
 	writeJSON(w, status, item)
+}
+
+type walletStatement struct {
+	From string `json:"from"`
+	To string `json:"to"`
+	OpeningBalance int64 `json:"opening_balance"`
+	TotalSent int64 `json:"total_sent"`
+	TotalReceived int64 `json:"total_received"`
+	ClosingBalance int64 `json:"closing_balance"`
+	Transactions []walletTransfer `json:"transactions"`
+}
+
+func (a *app) walletStatement(w http.ResponseWriter, r *http.Request) {
+	from := strings.TrimSpace(r.URL.Query().Get("from"))
+	to := strings.TrimSpace(r.URL.Query().Get("to"))
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil { writeError(w, 400, "from must use YYYY-MM-DD"); return }
+	end, err := time.Parse("2006-01-02", to)
+	if err != nil { writeError(w, 400, "to must use YYYY-MM-DD"); return }
+	if end.Before(start) { writeError(w, 400, "to must be on or after from"); return }
+	if end.Sub(start) > 366*24*time.Hour { writeError(w, 400, "statement range cannot exceed 366 days"); return }
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil { writeError(w, 500, "could not prepare wallet statement"); return }
+	defer tx.Rollback()
+	accountID, err := a.ensureWallet(r.Context(), tx, uid(r))
+	if err != nil { writeError(w, 500, "could not prepare wallet statement"); return }
+	if err := tx.Commit(); err != nil { writeError(w, 500, "could not prepare wallet statement"); return }
+	var out walletStatement
+	out.From, out.To = from, to
+	if err := a.db.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(amount_signed),0) FROM wallet_entries e
+		JOIN wallet_transfers t ON t.id=e.transfer_id WHERE e.account_id=? AND t.status='POSTED' AND t.created_at < ?`, accountID, start).Scan(&out.OpeningBalance); err != nil {
+		writeError(w, 500, "could not calculate opening balance"); return
+	}
+	if err := a.db.QueryRowContext(r.Context(), `SELECT
+		COALESCE(SUM(CASE WHEN t.sender_account_id=? THEN t.amount ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN t.recipient_account_id=? THEN t.amount ELSE 0 END),0)
+		FROM wallet_transfers t WHERE (t.sender_account_id=? OR t.recipient_account_id=?)
+		AND t.status='POSTED' AND t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY)`,
+		accountID, accountID, accountID, accountID, start, end).Scan(&out.TotalSent,&out.TotalReceived); err != nil {
+		writeError(w, 500, "could not calculate statement totals"); return
+	}
+	out.ClosingBalance = out.OpeningBalance - out.TotalSent + out.TotalReceived
+	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
+		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
+		t.amount,t.currency,
+		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
+		t.memo,t.status,t.created_at
+		FROM wallet_transfers t
+		JOIN wallet_accounts mine ON (mine.id=t.sender_account_id OR mine.id=t.recipient_account_id) AND mine.user_id=?
+		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
+		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
+		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
+		WHERE t.status='POSTED' AND t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY)
+		ORDER BY t.created_at ASC,t.id ASC LIMIT 5000`, uid(r), start, end)
+	if err != nil { writeError(w, 500, "could not load statement transactions"); return }
+	defer rows.Close()
+	out.Transactions = []walletTransfer{}
+	for rows.Next() {
+		var item walletTransfer
+		if err := rows.Scan(&item.ID,&item.Reference,&item.Direction,&item.Amount,&item.Currency,&item.Counterparty,&item.Memo,&item.Status,&item.CreatedAt); err != nil {
+			writeError(w, 500, "could not read statement transactions"); return
+		}
+		out.Transactions = append(out.Transactions,item)
+	}
+	if err := rows.Err(); err != nil { writeError(w, 500, "could not finish statement"); return }
+	writeJSON(w,200,out)
 }
 
 func (a *app) walletHistory(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT t.id,t.reference,
 		CASE WHEN mine.id=t.sender_account_id THEN 'SENT' ELSE 'RECEIVED' END,
 		t.amount,t.currency,
-		CASE WHEN mine.id=t.sender_account_id THEN recipient.email ELSE sender.email END,
+		CASE WHEN mine.id=t.sender_account_id THEN COALESCE(NULLIF(recipient_profile.username,''), recipient_profile.phone_number, recipient.email) ELSE COALESCE(NULLIF(sender_profile.username,''), sender_profile.phone_number, sender.email) END,
 		t.memo,t.status,t.created_at
 		FROM wallet_transfers t
 		JOIN wallet_accounts mine ON (mine.id=t.sender_account_id OR mine.id=t.recipient_account_id) AND mine.user_id=?
 		JOIN wallet_accounts sender ON sender.id=t.sender_account_id
 		JOIN wallet_accounts recipient ON recipient.id=t.recipient_account_id
+		LEFT JOIN wallet_profiles sender_profile ON sender_profile.user_id=sender.user_id
+		LEFT JOIN wallet_profiles recipient_profile ON recipient_profile.user_id=recipient.user_id
 		ORDER BY t.created_at DESC,t.id DESC LIMIT 100`, uid(r))
 	if err != nil { writeError(w, 500, "could not load wallet history"); return }
 	defer rows.Close()

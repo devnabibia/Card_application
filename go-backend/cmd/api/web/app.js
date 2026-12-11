@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [] };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null, wallet: null, walletHistory: [], walletStatement: null };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -27,10 +27,12 @@ function authMode() {
   $("auth-mfa-code").required = state.mfaChallenge;
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers")
+  const [user, cards, summary, transactions, approvals, trend, report, wallet, walletHistory, walletProfile] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend"), api("/api/v1/transactions/report"), api("/api/v1/wallet"), api("/api/v1/wallet/transfers"), api("/api/v1/wallet/profile")
   ]);
-  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory;
+  state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals; state.wallet = wallet; state.walletHistory = walletHistory; state.walletProfile = walletProfile;
+  $("wallet-username").value = walletProfile.username || "";
+  $("wallet-phone").value = walletProfile.phone_number || "";
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
   const hour = new Date().getHours(); $("greeting").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}`;
   $("active-count").textContent = summary.active_card_count ?? 0;
@@ -56,9 +58,134 @@ function renderWallet(wallet, rows) {
     return `<tr><td>${safe(item.reference)}</td><td><span class="role-pill">${safe(item.direction)}</span></td><td>${safe(item.counterparty)}</td><td>${safe(date(item.created_at))}</td><td class="amount-cell ${sent ? "wallet-debit" : "wallet-credit"}">${sent ? "−" : "+"}KES ${money(item.amount)}</td><td>${safe(item.status)}</td></tr>`;
   }).join("") : '<tr><td colspan="6" class="empty-state">No wallet transfers yet.</td></tr>';
 }
+function localDateInput(value) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+async function loadWalletStatement() {
+  const from = $("wallet-statement-from").value;
+  const to = $("wallet-statement-to").value;
+  if (!from || !to) { notice("Choose both statement dates."); return; }
+  const button = $("wallet-statement-run");
+  button.disabled = true;
+  try {
+    const statement = await api(`/api/v1/wallet/statements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    state.walletStatement = statement;
+    $("wallet-statement-opening").textContent = `KES ${money(statement.opening_balance)}`;
+    $("wallet-statement-sent").textContent = `KES ${money(statement.total_sent)}`;
+    $("wallet-statement-received").textContent = `KES ${money(statement.total_received)}`;
+    $("wallet-statement-closing").textContent = `KES ${money(statement.closing_balance)}`;
+    $("wallet-statement-rows").innerHTML = statement.transactions.length ? statement.transactions.map(item => {
+      const sent = item.direction === "SENT";
+      return `<tr><td>${safe(date(item.created_at))}</td><td>${safe(item.reference)}</td><td><span class="role-pill">${safe(item.direction)}</span></td><td>${safe(item.counterparty)}</td><td>${safe(item.memo || "—")}</td><td class="amount-cell ${sent ? "wallet-debit" : "wallet-credit"}">${sent ? "−" : "+"}KES ${money(item.amount)}</td></tr>`;
+    }).join("") : '<tr><td colspan="6" class="empty-state">No posted transfers in this period.</td></tr>';
+    $("wallet-statement-note").textContent = `Statement: ${from} to ${to}. ${statement.transactions.length} transactions shown (maximum 5,000).`;
+    $("wallet-statement-export").disabled = statement.transactions.length === 0;
+    notice("Wallet statement generated.");
+  } catch (error) {
+    state.walletStatement = null;
+    $("wallet-statement-export").disabled = true;
+    notice(error.message);
+  } finally { button.disabled = false; }
+}
+function exportWalletStatementCSV() {
+  const statement = state.walletStatement;
+  if (!statement) return;
+  const quoteText = value => {
+    let text = String(value ?? "");
+    if (/^[\t\r ]*[=+@-]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  };
+  const lines = [
+    [quoteText("Cardspace wallet statement"), quoteText(statement.from + " to " + statement.to)],
+    [quoteText("Opening balance (KES)"), statement.opening_balance],
+    [quoteText("Total sent (KES)"), statement.total_sent],
+    [quoteText("Total received (KES)"), statement.total_received],
+    [quoteText("Closing balance (KES)"), statement.closing_balance],
+    [],
+    ["Date","Reference","Direction","Other account","Memo","Amount (KES)","Status"].map(quoteText)
+  ];
+  for (const item of statement.transactions) {
+    const signed = item.direction === "SENT" ? -Number(item.amount) : Number(item.amount);
+    lines.push([item.created_at,item.reference,item.direction,item.counterparty,item.memo].map(quoteText).concat([signed,quoteText(item.status)]));
+  }
+  const csv = "\uFEFF" + lines.map(row => row.join(",")).join("\r\n");
+  const blob = new Blob([csv], {type:"text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url; link.download = `cardspace-wallet-statement-${statement.from}-to-${statement.to}.csv`;
+  document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+}
 async function refreshWallet() {
   const [wallet, rows] = await Promise.all([api("/api/v1/wallet"), api("/api/v1/wallet/transfers")]);
   state.wallet = wallet; state.walletHistory = rows; renderWallet(wallet, rows);
+}
+
+function cardspacePaymentPayload(email) {
+  return `cardspace://pay?recipient=${encodeURIComponent(email)}`;
+}
+function showMyPaymentQR() {
+  if (!state.user?.email) { notice("Your account details are not ready yet."); return; }
+  const display = $("wallet-qr-display");
+  display.hidden = false;
+  $("wallet-qr-email").textContent = state.user.email;
+  const target = $("wallet-qr-code");
+  target.innerHTML = "";
+  if (typeof QRCode !== "function") {
+    target.textContent = "QR generator unavailable. Refresh the page and try again.";
+    notice("Could not load the QR generator. Check your internet connection and retry.");
+    return;
+  }
+  new QRCode(target, { text:cardspacePaymentPayload(state.user.email), width:220, height:220, correctLevel:QRCode.CorrectLevel.M });
+}
+function stopWalletQRScanner() {
+  if (state.walletQRStream) state.walletQRStream.getTracks().forEach(track => track.stop());
+  state.walletQRStream = null;
+  $("wallet-qr-video").srcObject = null;
+  $("wallet-qr-scanner").hidden = true;
+}
+function applyScannedPaymentQR(rawValue) {
+  try {
+    const parsed = new URL(rawValue);
+    if (parsed.protocol !== "cardspace:" || parsed.hostname !== "pay") throw new Error("not a Cardspace payment QR");
+    const recipient = (parsed.searchParams.get("recipient") || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) throw new Error("invalid recipient");
+    $("wallet-recipient").value = recipient;
+    stopWalletQRScanner();
+    $("wallet-amount").focus();
+    $("wallet-amount").scrollIntoView({ behavior:"smooth", block:"center" });
+    notice(`Recipient loaded: ${recipient}. Enter the amount and review it before sending.`);
+  } catch (error) {
+    notice("That QR code is not a valid Cardspace payment code. Scan a Cardspace user's QR.");
+  }
+}
+async function startWalletQRScanner() {
+  if (!("BarcodeDetector" in window) || !navigator.mediaDevices?.getUserMedia) {
+    notice("QR camera scanning is not supported in this browser. Use your phone camera to read the Cardspace QR, then enter the displayed email, username or phone number in Recipient.");
+    return;
+  }
+  try {
+    const detector = new BarcodeDetector({ formats:["qr_code"] });
+    state.walletQRStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:"environment" } }, audio:false });
+    const video = $("wallet-qr-video");
+    video.srcObject = state.walletQRStream;
+    $("wallet-qr-scanner").hidden = false;
+    await video.play();
+    const scanFrame = async () => {
+      if (!state.walletQRStream) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes.length) { applyScannedPaymentQR(codes[0].rawValue); return; }
+      } catch (error) { console.warn("QR scan frame failed:", error); }
+      if (state.walletQRStream) requestAnimationFrame(scanFrame);
+    };
+    requestAnimationFrame(scanFrame);
+  } catch (error) {
+    stopWalletQRScanner();
+    notice("Camera access failed. Allow camera permission and try again.");
+  }
 }
 function renderSpendingTrend(rows) {
   const container = $("spending-trend");
@@ -211,12 +338,29 @@ async function loadAdminDashboard() {
 }
 
 async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; state.mfaChallenge = false; showAuth(); authMode(); } }
+$("wallet-show-qr").addEventListener("click", showMyPaymentQR);
+$("wallet-scan-qr").addEventListener("click", startWalletQRScanner);
+$("wallet-stop-scan").addEventListener("click", stopWalletQRScanner);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopWalletQRScanner(); });
+$("wallet-statement-run").addEventListener("click", loadWalletStatement);
+$("wallet-statement-export").addEventListener("click", exportWalletStatementCSV);
 $("wallet-refresh").addEventListener("click", async () => {
   try { await refreshWallet(); notice("Wallet refreshed."); }
   catch (error) { notice(error.message); }
 });
+$("wallet-profile-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const profile = await api("/api/v1/wallet/profile", { method:"PUT", body:JSON.stringify({ username:$("wallet-username").value.trim(), phone_number:$("wallet-phone").value.trim() }) });
+    $("wallet-username").value = profile.username || ""; $("wallet-phone").value = profile.phone_number || "";
+    notice("Your Cardspace payment details have been saved.");
+  } catch (error) { notice(error.message); }
+});
 $("wallet-send-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const recipient = $("wallet-recipient").value.trim();
+  const amount = Number($("wallet-amount").value);
+  if (!confirm(`Send KES ${money(amount)} to ${recipient}? This is an internal Cardspace wallet transfer.`)) return;
   const button = $("wallet-send-button");
   button.disabled = true;
   try {
@@ -226,7 +370,7 @@ $("wallet-send-form").addEventListener("submit", async (event) => {
       method:"POST",
       headers:{"Idempotency-Key":requestKey},
       body:JSON.stringify({
-        recipient_email:$("wallet-recipient").value.trim(),
+        recipient_identifier:$("wallet-recipient").value.trim(),
         amount:Number($("wallet-amount").value),
         memo:$("wallet-memo").value.trim()
       })
