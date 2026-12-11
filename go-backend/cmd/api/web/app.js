@@ -25,8 +25,8 @@ function authMode() {
   $("auth-password").setAttribute("minlength", state.register ? "8" : "1");
 }
 async function loadDashboard() {
-  const [user, cards, summary, transactions, approvals] = await Promise.all([
-    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals")
+  const [user, cards, summary, transactions, approvals, trend] = await Promise.all([
+    api("/api/v1/users/me"), api("/api/v1/cards"), api("/api/v1/transactions/summary"), api("/api/v1/transactions"), api("/api/v1/approvals"), api("/api/v1/transactions/trend")
   ]);
   state.user = user; state.cards = cards; state.transactions = transactions; state.approvals = approvals;
   $("profile-email").textContent = user.email; $("avatar").textContent = user.email.slice(0,1).toUpperCase(); $("top-avatar").textContent = user.email.slice(0,1).toUpperCase();
@@ -35,13 +35,29 @@ async function loadDashboard() {
   $("passive-count").textContent = summary.passive_card_count ?? 0;
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
-  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals);
+  renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend);
   const isAdmin = user.role === "ADMIN";
   $("admin-nav").hidden = !isAdmin;
   $("admin").hidden = !isAdmin;
   if (isAdmin) await loadAdminDashboard();
 }
-function renderCards() {
+
+function renderSpendingTrend(rows) {
+  const container = $("spending-trend");
+  const total = rows.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  $("trend-total").textContent = money(total);
+  const max = Math.max(1, ...rows.map(item => Number(item.amount || 0)));
+  container.innerHTML = rows.map(item => {
+    const amount = Number(item.amount || 0);
+    const height = Math.max(5, Math.round((amount / max) * 100));
+    return `<div class="trend-day" title="${safe(item.label)}: ${safe(money(amount))}">
+      <strong>${safe(money(amount))}</strong>
+      <div class="trend-track"><span style="height:${height}%"></span></div>
+      <small>${safe(item.label)}</small>
+    </div>`;
+  }).join("");
+}
+\nfunction renderCards() {
   $("cards-list").innerHTML = state.cards.length ? state.cards.map(card => {
     const system = card.label.toUpperCase() === "SYSTEM CARD";
     return `<article class="card-tile ${system ? "system" : ""}">
