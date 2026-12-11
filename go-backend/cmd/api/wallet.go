@@ -129,7 +129,7 @@ func (a *app) sendWalletTransfer(w http.ResponseWriter, r *http.Request) {
 
 	var recipientUserID int64
 	var lookupErr error
-	if strings.Contains(identifier, "@") {
+	if strings.Contains(identifier, "@") && !strings.HasPrefix(identifier, "@") {
 		normalizedEmail := strings.ToLower(identifier)
 		parsed, emailErr := mail.ParseAddress(normalizedEmail)
 		if emailErr != nil || parsed.Address != normalizedEmail {
