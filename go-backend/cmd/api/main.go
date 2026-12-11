@@ -206,6 +206,7 @@ func (a *app) health(w http.ResponseWriter,r *http.Request) {
 func (a *app) register(w http.ResponseWriter,r *http.Request) {
 	var in struct{ Email string `json:"email"`; Password string `json:"password"` }
 	if !decode(w,r,&in) { return }; in.Email=strings.ToLower(strings.TrimSpace(in.Email))
+	if len(a.payflowSecret) >= 32 { writeError(w, http.StatusForbidden, "Cardspace accounts are provisioned automatically from PayFlow; please use your PayFlow sign-in"); return }
 	parsedEmail, emailErr := mail.ParseAddress(in.Email)
 	if emailErr != nil || parsedEmail.Address != in.Email || len(in.Email)>190 || len(in.Password)<8 || len(in.Password)>72 { writeError(w,400,"valid email and password of 8–72 characters are required"); return }
 	hash,err:=bcrypt.GenerateFromPassword([]byte(in.Password),bcrypt.DefaultCost); if err!=nil { writeError(w,500,"could not secure password"); return }
@@ -232,6 +233,13 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 		_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_FAILED")
 		writeError(w,401,"invalid email or password")
 		return
+	}
+	if role != "ADMIN" && len(a.payflowSecret) >= 32 {
+		var linked bool
+		if err := a.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM external_identities WHERE provider='payflow' AND user_id=?)", id).Scan(&linked); err != nil || !linked {
+			writeError(w, http.StatusForbidden, "use your verified PayFlow account to access Cardspace")
+			return
+		}
 	}
 	if mfaEnabled {
 		if strings.TrimSpace(in.MFACode) == "" {
