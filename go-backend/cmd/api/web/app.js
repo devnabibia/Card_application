@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, searchTimer: null, transactionRequestKey: null };
+const state = { token: sessionStorage.getItem("cardspace_token") || "", cards: [], transactions: [], user: null, register: false, mfaChallenge: false, searchTimer: null, transactionRequestKey: null };
 const api = async (path, options = {}) => {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -15,14 +15,16 @@ const notice = (message, target = "app-notice") => { $(target).textContent = mes
 function showAuth() { $("auth-view").hidden = false; $("app-view").hidden = true; }
 function showApp() { $("auth-view").hidden = true; $("app-view").hidden = false; }
 function authMode() {
-  $("auth-title").textContent = state.register ? "Create your account" : "Sign in to your account";
-  $("auth-eyebrow").textContent = state.register ? "GET STARTED" : "WELCOME BACK";
-  $("auth-subtitle").textContent = state.register ? "Create an account to organise your cards." : "Your cards and activity are waiting.";
-  $("auth-submit").innerHTML = state.register ? "Create account <span>→</span>" : "Sign in <span>→</span>";
+  $("auth-title").textContent = state.mfaChallenge ? "Verify your sign-in" : state.register ? "Create your account" : "Sign in to your account";
+  $("auth-eyebrow").textContent = state.mfaChallenge ? "TWO-STEP VERIFICATION" : state.register ? "GET STARTED" : "WELCOME BACK";
+  $("auth-subtitle").textContent = state.mfaChallenge ? "Enter the current six-digit code from your authenticator app." : state.register ? "Create an account to organise your cards." : "Your cards and activity are waiting.";
+  $("auth-submit").innerHTML = state.mfaChallenge ? "Verify code <span>→</span>" : state.register ? "Create account <span>→</span>" : "Sign in <span>→</span>";
   $("switch-copy").textContent = state.register ? "Already have an account?" : "New to Cardspace?";
   $("switch-auth").textContent = state.register ? "Sign in" : "Create an account";
   $("auth-password").autocomplete = state.register ? "new-password" : "current-password";
   $("auth-password").setAttribute("minlength", state.register ? "8" : "1");
+  $("auth-mfa-label").hidden = !state.mfaChallenge;
+  $("auth-mfa-code").required = state.mfaChallenge;
 }
 async function loadDashboard() {
   const [user, cards, summary, transactions, approvals, trend, report] = await Promise.all([
@@ -36,6 +38,11 @@ async function loadDashboard() {
   $("active-spend").textContent = money(summary.active_card_total_spending);
   $("passive-spend").textContent = money(summary.passive_card_total_spending);
   renderCards(); renderTransactions(transactions); renderTransactionCardOptions(); renderMyApprovals(approvals); renderSpendingTrend(trend); renderSpendingReport(report);
+  $("mfa-status").textContent = user.mfa_enabled ? "Authenticator verification is active for this account." : "Authenticator verification is currently off.";
+  $("mfa-status-pill").textContent = user.mfa_enabled ? "ENABLED" : "DISABLED";
+  $("mfa-setup-button").hidden = Boolean(user.mfa_enabled);
+  $("mfa-setup-details").hidden = true;
+  $("mfa-disable-form").hidden = !user.mfa_enabled;
   const isAdmin = user.role === "ADMIN";
   $("admin-nav").hidden = !isAdmin;
   $("admin").hidden = !isAdmin;
@@ -58,6 +65,24 @@ function renderSpendingTrend(rows) {
   }).join("");
 }
 
+async function setupAuthenticator() {
+  try {
+    const result = await api("/api/v1/auth/mfa/setup", { method:"POST", body:"{}" });
+    $("mfa-secret").textContent = result.secret;
+    $("mfa-uri").value = result.otpauth_url;
+    $("mfa-setup-details").hidden = false;
+    notice("Add the secret to your authenticator app, then enter its current code below.");
+  } catch (error) { notice(error.message); }
+}
+function finishMFAChange(message) {
+  state.token = "";
+  state.user = null;
+  state.mfaChallenge = false;
+  sessionStorage.removeItem("cardspace_token");
+  showAuth();
+  authMode();
+  notice(message, "auth-notice");
+}
 function renderSpendingReport(report) {
   $("report-total").textContent = money(report.total_amount);
   $("report-count").textContent = Number(report.transaction_count || 0).toLocaleString();
@@ -174,9 +199,8 @@ async function loadAdminDashboard() {
   $("admin-audit").innerHTML = audit.length ? audit.map(a => `<tr><td>${safe(a.action)}</td><td>${safe(a.entity_type)} #${a.entity_id}</td><td>${a.actor_user_id ?? "System"}</td><td>${safe(a.ip_address)}</td><td>${safe(date(a.created_at))}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-state">No audit events yet.</td></tr>';
 }
 
-async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; showAuth(); } }
-$("switch-auth").addEventListener("click", () => { state.register = !state.register; notice("", "auth-notice"); initializeReportDates();
-authMode(); });
+async function signOut() { try { if (state.token) await api("/api/v1/auth/logout", { method:"POST" }); } catch (error) { console.warn("Server sign-out could not be confirmed:", error.message); } finally { state.token = ""; sessionStorage.removeItem("cardspace_token"); state.user = null; state.mfaChallenge = false; showAuth(); authMode(); } }
+$("switch-auth").addEventListener("click", () => { state.register = !state.register; state.mfaChallenge = false; $("auth-mfa-code").value = ""; notice("", "auth-notice"); authMode(); });
 
 // Navigation is wired once, independently of the sign-in/register toggle.
 const mobileNavigation = document.querySelector(".mobile-navigation");
@@ -206,7 +230,16 @@ $("auth-form").addEventListener("submit", async (event) => {
   event.preventDefault(); notice("", "auth-notice"); $("auth-submit").disabled = true;
   try {
     const body = { email: $("auth-email").value.trim(), password: $("auth-password").value };
+    if (state.mfaChallenge) body.mfa_code = $("auth-mfa-code").value.trim();
     const result = await api(state.register ? "/api/v1/auth/register" : "/api/v1/auth/login", { method: "POST", body: JSON.stringify(body) });
+    if (result.mfa_required) {
+      state.mfaChallenge = true;
+      authMode();
+      notice("Enter the six-digit code from your authenticator app.", "auth-notice");
+      $("auth-mfa-code").focus();
+      return;
+    }
+    state.mfaChallenge = false;
     state.token = result.access_token; sessionStorage.setItem("cardspace_token", state.token); showApp(); await refresh();
   } catch (error) { notice(error.message, "auth-notice"); }
   finally { $("auth-submit").disabled = false; }
@@ -214,6 +247,21 @@ $("auth-form").addEventListener("submit", async (event) => {
 $("sign-out").addEventListener("click", signOut);
 $("refresh").addEventListener("click", refresh);
 $("run-report").addEventListener("click", loadSpendingReport);
+$("mfa-setup-button").addEventListener("click", setupAuthenticator);
+$("mfa-enable-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/v1/auth/mfa/enable", { method:"POST", body:JSON.stringify({ code:$("mfa-enable-code").value.trim() }) });
+    finishMFAChange("Two-step verification enabled. Sign in again with your authenticator code.");
+  } catch (error) { notice(error.message); }
+});
+$("mfa-disable-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/v1/auth/mfa/disable", { method:"POST", body:JSON.stringify({ password:$("mfa-disable-password").value, code:$("mfa-disable-code").value.trim() }) });
+    finishMFAChange("Two-step verification disabled. Sign in again.");
+  } catch (error) { notice(error.message); }
+});
 $("approval-refresh").addEventListener("click", async () => { try { const rows = await api("/api/v1/approvals"); state.approvals = rows; renderMyApprovals(rows); notice("Approval requests refreshed."); } catch (error) { notice(error.message); } });
 $("show-card-form").addEventListener("click", () => { $("card-form").hidden = false; $("card-label").focus(); });
 $("cancel-card").addEventListener("click", () => { $("card-form").reset(); $("card-form").hidden = true; });
@@ -293,5 +341,6 @@ $("admin-risks").addEventListener("click", async (event) => {
   catch(error) { notice(error.message); }
 });
 
+initializeReportDates();
 authMode();
 if (state.token) { showApp(); refresh(); } else showAuth();
