@@ -192,6 +192,10 @@ func TestMySQLAPILifecycle(t *testing.T) {
 	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", int64(otherUser["id"].(float64)))
 	crossUser := call(http.MethodGet, fmt.Sprintf("/api/v1/cards/%d", cardID), "", otherToken)
 	if crossUser.Code != http.StatusNotFound { t.Fatalf("cross-user card access status=%d, want 404", crossUser.Code) }
+	crossUserReport := call(http.MethodGet, "/api/v1/transactions/report?from="+time.Now().UTC().Format("2006-01-02")+"&to="+time.Now().UTC().Format("2006-01-02"), "", otherToken)
+	if crossUserReport.Code != http.StatusOK || !strings.Contains(crossUserReport.Body.String(), `"total_amount":0`) || strings.Contains(crossUserReport.Body.String(), `"card_label":"Travel"`) {
+		t.Fatalf("cross-user report leaked data: %d %s", crossUserReport.Code, crossUserReport.Body.String())
+	}
 
 	deleted := call(http.MethodDelete, fmt.Sprintf("/api/v1/cards/%d", cardID), "", token)
 	if deleted.Code != http.StatusOK { t.Fatalf("delete card status=%d body=%s", deleted.Code, deleted.Body.String()) }
