@@ -206,7 +206,7 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 			return
 		}
 		secret, secretErr := a.decryptMFASecret(mfaSecret.String)
-		if secretErr != nil || !a.consumeTOTP(r, secret, in.MFACode) {
+		if secretErr != nil || !a.consumeTOTP(r, id, secret, in.MFACode) {
 			_, _ = a.db.ExecContext(r.Context(), "INSERT INTO security_events(email,ip_address,event_type) VALUES(?,?,?)", email, r.RemoteAddr, "LOGIN_MFA_FAILED")
 			writeError(w, http.StatusUnauthorized, "authenticator code is invalid")
 			return
