@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	cryptorand "crypto/rand"
 	"encoding/hex"
 	"database/sql"
