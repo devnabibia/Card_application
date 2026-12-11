@@ -31,6 +31,9 @@ jobs:
           go-version-file: go-backend/go.mod
           cache-dependency-path: go-backend/go.sum
 
+      - name: Resolve module checksums
+        run: go mod download
+
       - name: Run tests
         run: go test ./...
 
