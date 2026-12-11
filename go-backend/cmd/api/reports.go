@@ -105,7 +105,7 @@ func (a *app) spendingReport(w http.ResponseWriter, r *http.Request) {
 	cardRows.Close()
 
 	dayRows, err := a.db.QueryContext(r.Context(), `
-		SELECT DATE_FORMAT(t.created_at, '%Y-%m-%d'), COUNT(*), COALESCE(SUM(t.amount), 0)
+		SELECT DATE(t.created_at), COUNT(*), COALESCE(SUM(t.amount), 0)
 		FROM transactions t
 		JOIN cards c ON c.id = t.card_id
 		WHERE c.user_id = ? AND t.created_at >= ? AND t.created_at < ?
@@ -120,11 +120,13 @@ func (a *app) spendingReport(w http.ResponseWriter, r *http.Request) {
 	days := make(map[string]reportDayTotal)
 	for dayRows.Next() {
 		var item reportDayTotal
-		if err := dayRows.Scan(&item.Date, &item.TransactionCount, &item.TotalAmount); err != nil {
+		var day time.Time
+		if err := dayRows.Scan(&day, &item.TransactionCount, &item.TotalAmount); err != nil {
 			dayRows.Close()
 			writeError(w, http.StatusInternalServerError, "could not read daily report")
 			return
 		}
+		item.Date = day.Format("2006-01-02")
 		days[item.Date] = item
 	}
 	if err := dayRows.Err(); err != nil {
