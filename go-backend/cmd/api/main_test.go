@@ -312,6 +312,7 @@ func TestMySQLAPILifecycle(t *testing.T) {
 			OR recipient_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))
 		) OR account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))`,
 			userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)))
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM wallet_transfers WHERE reversal_of IN (SELECT original_id FROM (SELECT id AS original_id FROM wallet_transfers WHERE sender_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?)) OR recipient_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))) AS originals)`, userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)))
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM wallet_transfers WHERE sender_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))
 			OR recipient_account_id IN (SELECT id FROM wallet_accounts WHERE user_id IN (?,?))`,
 			userID, int64(otherUser["id"].(float64)), userID, int64(otherUser["id"].(float64)))
