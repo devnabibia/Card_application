@@ -325,4 +325,3 @@ func (a *app) walletRiskCheck(ctx context.Context, tx *sql.Tx, userID, transferI
 	return err
 }
 
-func parsePositiveID(value string) (int64,error) { return strconv.ParseInt(value,10,64) }
