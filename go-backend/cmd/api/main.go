@@ -11,10 +11,12 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"net"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -34,6 +36,7 @@ type app struct {
 	db *sql.DB
 	cache *redis.Client
 	jwtKey []byte
+	authLimiter *rateLimiter
 }
 
 type claims struct {
@@ -86,11 +89,11 @@ func main() {
 
 	key := os.Getenv("JWT_SECRET")
 	if len(key) < 32 { log.Fatal("JWT_SECRET must be set and contain at least 32 characters") }
-	a := &app{db:db, cache:cache, jwtKey:[]byte(key)}
+	a := &app{db:db, cache:cache, jwtKey:[]byte(key), authLimiter:newRateLimiter(12, 15*time.Minute)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
-	mux.HandleFunc("POST /api/v1/auth/register", a.register)
-	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
+	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
@@ -362,6 +365,43 @@ func writeJSON(w http.ResponseWriter,status int,v any){w.Header().Set("Content-T
 func writeError(w http.ResponseWriter,status int,msg string){writeJSON(w,status,map[string]string{"error":msg})}
 func env(k, fallback string)string{if v:=os.Getenv(k);v!=""{return v};return fallback}
 func logging(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){start:=time.Now();next.ServeHTTP(w,r);log.Printf("%s %s %s",r.Method,r.URL.Path,time.Since(start))})}
+
+type rateBucket struct { count int; reset time.Time }
+type rateLimiter struct {
+	mu sync.Mutex
+	buckets map[string]rateBucket
+	max int
+	window time.Duration
+}
+func newRateLimiter(max int, window time.Duration) *rateLimiter {
+	return &rateLimiter{buckets: make(map[string]rateBucket), max: max, window: window}
+}
+func (l *rateLimiter) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(key); err == nil { key = host }
+		now := time.Now()
+		l.mu.Lock()
+		bucket := l.buckets[key]
+		if now.After(bucket.reset) { bucket = rateBucket{reset: now.Add(l.window)} }
+		if bucket.count >= l.max {
+			retry := int(time.Until(bucket.reset).Seconds()) + 1
+			l.buckets[key] = bucket
+			l.mu.Unlock()
+			w.Header().Set("Retry-After", strconv.Itoa(retry))
+			writeError(w, http.StatusTooManyRequests, "too many authentication attempts; try again later")
+			return
+		}
+		bucket.count++
+		l.buckets[key] = bucket
+		if len(l.buckets) > 10000 {
+			for ip, item := range l.buckets { if now.After(item.reset) { delete(l.buckets, ip) } }
+		}
+		l.mu.Unlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
