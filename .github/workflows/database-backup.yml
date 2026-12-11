@@ -1,0 +1,86 @@
+name: Encrypted MySQL backup
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 2 * * *"
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate backup configuration
+        shell: bash
+        env:
+          MYSQL_HOST: ${{ secrets.CARDSPACE_DB_HOST }}
+          MYSQL_DATABASE: ${{ secrets.CARDSPACE_DB_NAME }}
+          MYSQL_USER: ${{ secrets.CARDSPACE_DB_USER }}
+          MYSQL_PASSWORD: ${{ secrets.CARDSPACE_DB_PASSWORD }}
+          BACKUP_PASSPHRASE: ${{ secrets.CARDSPACE_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          for name in MYSQL_HOST MYSQL_DATABASE MYSQL_USER MYSQL_PASSWORD BACKUP_PASSPHRASE; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required GitHub Actions secret for ${name}"
+              exit 1
+            fi
+          done
+
+      - name: Install MySQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mysql-client
+
+      - name: Create and encrypt database dump
+        shell: bash
+        env:
+          MYSQL_HOST: ${{ secrets.CARDSPACE_DB_HOST }}
+          MYSQL_PORT: ${{ secrets.CARDSPACE_DB_PORT }}
+          MYSQL_DATABASE: ${{ secrets.CARDSPACE_DB_NAME }}
+          MYSQL_USER: ${{ secrets.CARDSPACE_DB_USER }}
+          MYSQL_PASSWORD: ${{ secrets.CARDSPACE_DB_PASSWORD }}
+          BACKUP_PASSPHRASE: ${{ secrets.CARDSPACE_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export MYSQL_PWD="$MYSQL_PASSWORD"
+          port="${MYSQL_PORT:-3306}"
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          dump="cardspace-${stamp}.sql.gz"
+          encrypted="${dump}.gpg"
+          passfile="$(mktemp)"
+          trap 'rm -f "$passfile"' EXIT
+          printf '%s' "$BACKUP_PASSPHRASE" > "$passfile"
+          mysqldump \
+            --host="$MYSQL_HOST" \
+            --port="$port" \
+            --user="$MYSQL_USER" \
+            --single-transaction \
+            --quick \
+            --routines \
+            --triggers \
+            --events \
+            --hex-blob \
+            --default-character-set=utf8mb4 \
+            "$MYSQL_DATABASE" | gzip -9 > "$dump"
+          test -s "$dump"
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-file "$passfile" \
+            --symmetric --cipher-algo AES256 \
+            --output "$encrypted" "$dump"
+          rm -f "$dump"
+          echo "BACKUP_FILE=$encrypted" >> "$GITHUB_ENV"
+          echo "Encrypted backup created: $encrypted"
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cardspace-encrypted-mysql-backup-${{ github.run_id }}
+          path: ${{ env.BACKUP_FILE }}
+          if-no-files-found: error
+          retention-days: 30
