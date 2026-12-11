@@ -41,6 +41,7 @@ type app struct {
 
 type claims struct {
 	UserID int64 `json:"user_id"`
+	TokenVersion int64 `json:"token_version"`
 	jwt.RegisteredClaims
 }
 
@@ -94,6 +95,7 @@ func main() {
 	mux.HandleFunc("GET /health", a.health)
 	mux.Handle("POST /api/v1/auth/register", a.authLimiter.middleware(http.HandlerFunc(a.register)))
 	mux.Handle("POST /api/v1/auth/login", a.authLimiter.middleware(http.HandlerFunc(a.login)))
+	mux.Handle("POST /api/v1/auth/logout", a.auth(http.HandlerFunc(a.logout)))
 	mux.Handle("GET /api/v1/users/me", a.auth(http.HandlerFunc(a.me)))
 	mux.Handle("GET /api/v1/cards", a.auth(http.HandlerFunc(a.listCards)))
 	mux.Handle("POST /api/v1/cards", a.auth(http.HandlerFunc(a.createCard)))
@@ -187,8 +189,18 @@ func (a *app) login(w http.ResponseWriter,r *http.Request) {
 }
 
 func (a *app) token(id int64)(string,error) {
-	c:=claims{UserID:id,RegisteredClaims:jwt.RegisteredClaims{ExpiresAt:jwt.NewNumericDate(time.Now().Add(24*time.Hour)),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
+	var version int64
+	if err := a.db.QueryRow("SELECT token_version FROM users WHERE id=?", id).Scan(&version); err != nil { return "", err }
+	c:=claims{UserID:id,TokenVersion:version,RegisteredClaims:jwt.RegisteredClaims{ExpiresAt:jwt.NewNumericDate(time.Now().Add(24*time.Hour)),IssuedAt:jwt.NewNumericDate(time.Now()),Issuer:"card-application"}}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256,c).SignedString(a.jwtKey)
+}
+
+func (a *app) logout(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.db.ExecContext(r.Context(), "UPDATE users SET token_version=token_version+1 WHERE id=?", uid(r)); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not revoke sessions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status":"signed_out","message":"All active sessions have been revoked"})
 }
 
 type contextKey string
@@ -200,6 +212,11 @@ func (a *app) auth(next http.Handler) http.Handler {
 		t,err:=jwt.ParseWithClaims(h,&claims{},func(t *jwt.Token)(any,error){ if t.Method.Alg()!=jwt.SigningMethodHS256.Alg(){return nil,errors.New("unexpected signing method")}; return a.jwtKey,nil })
 		if err!=nil || !t.Valid { writeError(w,401,"invalid or expired token"); return }
 		c,ok:=t.Claims.(*claims); if !ok || c.UserID<1 { writeError(w,401,"invalid token claims"); return }
+		var currentVersion int64
+		if err := a.db.QueryRowContext(r.Context(), "SELECT token_version FROM users WHERE id=?", c.UserID).Scan(&currentVersion); err != nil || currentVersion != c.TokenVersion {
+			writeError(w, http.StatusUnauthorized, "session has been revoked; sign in again")
+			return
+		}
 		next.ServeHTTP(w,r.WithContext(context.WithValue(r.Context(),userIDKey,c.UserID)))
 	})
 }
