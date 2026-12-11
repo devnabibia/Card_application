@@ -129,7 +129,7 @@ func verifyTOTP(secret, code string, at time.Time) bool {
 	return false
 }
 
-func (a *app) consumeTOTP(r *http.Request, secret, code string) bool {
+func (a *app) consumeTOTP(r *http.Request, userID int64, secret, code string) bool {
 	code = strings.TrimSpace(code)
 	if len(code) != 6 {
 		return false
@@ -148,7 +148,7 @@ func (a *app) consumeTOTP(r *http.Request, secret, code string) bool {
 		}
 		result, err := a.db.ExecContext(r.Context(),
 			"UPDATE users SET mfa_last_used_step=? WHERE id=? AND mfa_last_used_step<?",
-			step, uid(r), step,
+			step, userID, step,
 		)
 		if err != nil {
 			return false
@@ -212,7 +212,7 @@ func (a *app) enableMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret, err := a.decryptMFASecret(encrypted.String)
-	if err != nil || !a.consumeTOTP(r, secret, in.Code) {
+	if err != nil || !a.consumeTOTP(r, uid(r), secret, in.Code) {
 		writeError(w, http.StatusUnauthorized, "authenticator code is invalid")
 		return
 	}
